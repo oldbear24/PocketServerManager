@@ -1,4 +1,4 @@
-import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { History, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import type { RecordModel } from "pocketbase";
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -47,9 +47,10 @@ import { pb } from "../lib/pb";
 import { useLiveList, useLiveRecords, useNow } from "../lib/realtime";
 import type { Host } from "../lib/types";
 import { BackupSummary, JobDialog, JobsCard, type StackName } from "./BackupJobs";
+import { RestoresCard, SnapshotsDrawer } from "./BackupRestores";
 
-/** Backups: the summary of the last 14 days, the jobs (#29) and the targets
- * they go to (#28). Snapshots and restores come with later issues. */
+/** Backups: the summary of the last 14 days, the jobs (#29), the targets they
+ * go to (#28), and their snapshots, which admins restore (#30). */
 export function BackupsPage() {
   const { t } = useTranslation();
   const { user } = useAuth();
@@ -73,6 +74,8 @@ export function BackupsPage() {
   // "new", or the id of the job being changed
   const [dialog, setDialog] = useState<string | null>(null);
   const edited = jobs.items.find((job) => job.id === dialog);
+  // the snapshots shown: of every job, or of one
+  const [snapshots, setSnapshots] = useState<{ job?: BackupJob } | null>(null);
 
   return (
     <>
@@ -80,11 +83,18 @@ export function BackupsPage() {
         title={t("nav.backups")}
         description={t("backups.lead")}
         actions={
-          isAdmin && (
-            <Button variant="primary" onClick={() => setDialog("new")}>
-              <Plus size={16} aria-hidden="true" /> {t("backups.job.new")}
-            </Button>
-          )
+          <>
+            {canRun && (
+              <Button onClick={() => setSnapshots({})}>
+                <History size={16} aria-hidden="true" /> {t("backups.restore.snapshots")}
+              </Button>
+            )}
+            {isAdmin && (
+              <Button variant="primary" onClick={() => setDialog("new")}>
+                <Plus size={16} aria-hidden="true" /> {t("backups.job.new")}
+              </Button>
+            )}
+          </>
         }
       />
       <BackupSummary
@@ -107,7 +117,9 @@ export function BackupsPage() {
         isAdmin={isAdmin}
         onAdd={() => setDialog("new")}
         onEdit={(job) => setDialog(job.id)}
+        onSnapshots={(job) => setSnapshots({ job })}
       />
+      {isAdmin && <RestoresCard targets={targets.items} hosts={hosts.items} now={now} />}
       {targets.error ? (
         <Banner tone="err">{errorMessage(targets.error)}</Banner>
       ) : (
@@ -126,6 +138,17 @@ export function BackupsPage() {
           hosts={hosts.items}
           stacks={stacks.items}
           onClose={() => setDialog(null)}
+        />
+      )}
+      {snapshots && (
+        <SnapshotsDrawer
+          key={snapshots.job?.id ?? "all"}
+          targets={targets.items}
+          jobs={jobs.items}
+          hosts={hosts.items}
+          job={snapshots.job}
+          isAdmin={isAdmin}
+          onClose={() => setSnapshots(null)}
         />
       )}
     </>

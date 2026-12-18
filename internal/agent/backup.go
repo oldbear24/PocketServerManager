@@ -10,6 +10,8 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	agentv1 "github.com/oldbear24/PocketServerManager/gen/go/pocketcloud/agent/v1"
@@ -45,6 +47,7 @@ const (
 func (a *Agent) registerBackupHandlers() {
 	a.Executor.Handle("backup.init", a.handleBackupInit)
 	a.Executor.Handle("backup.run", a.handleBackupRun)
+	a.registerRestoreHandlers()
 }
 
 // handleBackupInit opens a target's repository, or creates it, and says what
@@ -99,6 +102,12 @@ type backupJobSpec struct {
 	// stopGrace is how long the job has to stop when its command is
 	// cancelled, before it is removed (see backupStopGrace)
 	stopGrace time.Duration
+	// progress, when set, is told how far a restore got, as the backup tool
+	// says in lines of its own (progressMark), which stay out of the log
+	progress func(percent int)
+	// collect, when set, runs once the job ended well, before it is
+	// removed, with the JSON it printed last: it reads what the job left
+	collect func(ctx context.Context, id string, out []byte) error
 }
 
 // checkRepository checks that the panel completed a command's repository.
@@ -194,6 +203,9 @@ func (a *Agent) backupJob(ctx context.Context, repo *agentv1.BackupRepository, j
 	if job.feed != nil {
 		stderr = &markWatcher{w: stderr, mark: relayReady, seen: ready}
 	}
+	if job.progress != nil {
+		stderr = &progressWatcher{w: stderr, progress: job.progress}
+	}
 	hooks := jobHooks{
 		stopGrace: job.stopGrace,
 		prepare: func(id string) error {
@@ -245,6 +257,11 @@ func (a *Agent) backupJob(ctx context.Context, repo *agentv1.BackupRepository, j
 		},
 	}
 	var stdout bytes.Buffer
+	if job.collect != nil {
+		hooks.finished = func(id string) error {
+			return job.collect(ctx, id, lastLine(stdout.Bytes()))
+		}
+	}
 	err = dockerSites{a: a}.runWith(ctx, config, hooks, &stdout, stderr)
 	if stdin != nil {
 		// what still feeds a job that ended stops
@@ -296,6 +313,36 @@ func (m *markWatcher) Write(data []byte) (int, error) {
 			continue
 		}
 		if _, err := m.w.Write(line); err != nil {
+			return len(data), err
+		}
+	}
+}
+
+// progressWatcher passes on a job's output line by line, and tells progress
+// how far a restore got when it reads a line of the backup tool's that says
+// so, which it keeps out of what it passes on.
+type progressWatcher struct {
+	w        io.Writer
+	progress func(percent int)
+	partial  []byte
+}
+
+func (p *progressWatcher) Write(data []byte) (int, error) {
+	p.partial = append(p.partial, data...)
+	for {
+		end := bytes.IndexByte(p.partial, '\n')
+		if end < 0 {
+			return len(data), nil
+		}
+		line := p.partial[:end+1]
+		p.partial = p.partial[end+1:]
+		if rest, ok := strings.CutPrefix(string(bytes.TrimRight(line, "\r\n")), progressMark); ok {
+			if percent, err := strconv.Atoi(strings.TrimSuffix(rest, "%")); err == nil {
+				p.progress(percent)
+			}
+			continue
+		}
+		if _, err := p.w.Write(line); err != nil {
 			return len(data), err
 		}
 	}

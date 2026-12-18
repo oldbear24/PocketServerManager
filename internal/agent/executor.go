@@ -35,6 +35,11 @@ var perTypeLimits = map[string]int{
 	"backup.":     2,
 	// a backup reads all of what it backs up, a run per job and target (#29)
 	"backup.run": 2,
+	// a restore or a download may take hours; someone waits for the list of
+	// snapshots and of a snapshot's files, which never wait for them (#30)
+	"backup.restore":   2,
+	"backup.snapshots": 2,
+	"backup.browse":    2,
 	// a backup target's check is quick and someone waits for it; a measure
 	// may read for an hour: it never takes the check's slots (#28)
 	"backup-check": 2,

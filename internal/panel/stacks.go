@@ -834,6 +834,7 @@ func (p *Panel) artifactHandlers() map[string]gateway.ArtifactHandler {
 		artifactSQLExport:   p.storeDump(artifactSQLExport),
 		artifactSQLFinal:    p.storeDump(artifactSQLFinal),
 		artifactSQLMove:     p.storeMoveDump,
+		artifactRestore:     p.storeRestoreDownload,
 	}
 }
 

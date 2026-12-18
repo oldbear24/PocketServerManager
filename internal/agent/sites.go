@@ -747,6 +747,9 @@ type jobHooks struct {
 	// on its own, after the Engine's SIGTERM, before it is removed: a
 	// removed job is killed at once
 	stopGrace time.Duration
+	// finished runs once the job ended well, before it is removed, such as
+	// to read what it left in its container
+	finished func(id string) error
 }
 
 // runWith runs a job like run, with hooks.
@@ -801,6 +804,9 @@ func (d dockerSites) runWith(ctx context.Context, config map[string]any, hooks j
 			exit.oom = info.State.OOMKilled
 		}
 		return exit
+	}
+	if hooks.finished != nil {
+		return hooks.finished(id)
 	}
 	return nil
 }

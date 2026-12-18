@@ -779,6 +779,11 @@ func (p *Panel) enrichBackup(record *core.Record, command *agentv1.Command) erro
 			if err := p.checkRunDelivery(record, run, target); err != nil {
 				return err
 			}
+		} else if restore := command.GetBackupRestore(); restore != nil {
+			// a restore goes to the server it restores on
+			if err := p.checkRestoreDelivery(record, restore, target); err != nil {
+				return err
+			}
 		} else if target.GetString("host") != record.GetString("host") {
 			return errors.New("the backup target is reached from another server")
 		}
