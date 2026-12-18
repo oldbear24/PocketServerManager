@@ -3107,3 +3107,151 @@ td .row-actions {
   gap: 10px 12px;
   grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
 }
+
+/* Snapshots and restores (#30): a target's snapshots, the files of one, a
+ * dry run's preview, and the restores that were made. */
+.snapshot-list,
+.snapshot-files,
+.restore-list,
+.dry-run-totals,
+.dry-run-changes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.snapshot-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.snapshot-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.snapshot-paths {
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.snapshot-side {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.snapshot-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.snapshot-crumbs > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.snapshot-crumbs .up {
+  margin-left: auto;
+}
+
+.snapshot-files li {
+  display: grid;
+  grid-template-columns: auto auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.snapshot-files li > span.mono,
+.snapshot-files .link-button {
+  overflow-wrap: anywhere;
+  justify-self: start;
+}
+
+.restore-confirm {
+  margin-top: 12px;
+  align-items: flex-start;
+}
+
+.dry-run {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.dry-run-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+.dry-run-changes {
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 6px 10px;
+}
+
+.dry-run-changes li {
+  overflow-wrap: anywhere;
+}
+
+.dry-run-changes li span {
+  display: inline-block;
+  min-width: 72px;
+  color: var(--text-2);
+}
+
+.dry-run-changes .change-updated span {
+  color: var(--warn-text);
+}
+
+.dry-run-changes .change-deleted span {
+  color: var(--err-text);
+}
+
+.restore-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.restore-list li:last-child {
+  border-bottom: 0;
+}
+
+.restore-main {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.restore-log {
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: var(--surface-2);
+  border-radius: var(--radius-control);
+  padding: 8px 10px;
+  margin: 6px 0 0;
+}

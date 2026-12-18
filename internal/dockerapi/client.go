@@ -208,6 +208,20 @@ type Container struct {
 	Status string            `json:"Status"`
 	Ports  []Port            `json:"Ports"`
 	Labels map[string]string `json:"Labels"`
+	// Mounts are its volumes and the directories of the server it mounts.
+	Mounts []MountPoint `json:"Mounts"`
+}
+
+// MountPoint is a mount of a container, as the Engine lists it.
+type MountPoint struct {
+	// Type is volume, bind or tmpfs.
+	Type string `json:"Type"`
+	// Name is a volume's name.
+	Name string `json:"Name"`
+	// Source is the directory of the server: a bind's, or a volume's own.
+	Source      string `json:"Source"`
+	Destination string `json:"Destination"`
+	RW          bool   `json:"RW"`
 }
 
 // Containers lists every container, running or not.

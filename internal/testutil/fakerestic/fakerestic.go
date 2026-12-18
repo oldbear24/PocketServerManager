@@ -31,7 +31,7 @@ import (
 const Wrong = "wrong"
 
 // script is restic as far as the backup tool uses it: cat config, init,
-// stats, backup, forget, unlock and snapshots, behind the global options
+// stats, backup, forget, unlock, snapshots, ls, restore and dump, behind the global options
 // --no-cache, --cache-dir, --no-lock and -o. A repository whose URL is a directory lives
 // in it, like restic's local backend; the others live in the test's
 // directory.
@@ -50,6 +50,15 @@ const Wrong = "wrong"
 // together they keep as many as the largest. A forgotten snapshot moves to
 // the repository's forgotten directory. FAKE_RESTIC_FORGET_FAIL makes forget
 // fail with its text.
+//
+// ls, restore and dump find a snapshot by the start of its id. ls --json
+// prints the snapshot, then the path asked and, for a directory, what it
+// holds; restore --json -vv copies the files of a directory of the snapshot,
+// or those of --include, into --target (where FAKE_RESTIC_MOUNTS says it
+// is), printing each as restored, updated or unchanged, and with --delete
+// removes the files there that the snapshot does not hold; --dry-run writes
+// nothing. dump --archive tar SNAP:DIR / prints a tar of the directory, and
+// dump SNAP:DIR /FILE the file.
 //
 // The fake holds no locks. FAKE_RESTIC_LOCKED_BACKUP=N makes the first N
 // backups of the test, and FAKE_RESTIC_LOCKED_FORGET=N the first N forgets,
@@ -151,6 +160,38 @@ locked() {
 	echo "storage ID 4f2a9c1e" >&2
 	echo "the ` + "\\`unlock\\`" + ` command can be used to remove stale locks" >&2
 	exit 11
+}
+
+# find_snapshot: the snapshot whose id starts with $1, as restic finds one
+find_snapshot() {
+	for name in $(snapshots); do
+		case "$(cat "$repo/snapshots/$name/json")" in
+		*"\"id\":\"$1"*) echo "$name"; return 0;;
+		esac
+	done
+	echo "Fatal: no matching ID found for prefix \"$1\"" >&2
+	return 1
+}
+
+# node: a file or directory of a snapshot as restic ls --json prints it
+node() {
+	if [ -d "$1" ]; then type=dir; size=0; else type=file; size=$(wc -c < "$1"); fi
+	printf '{"name":"%s","type":"%s","path":"%s","size":%d,"mtime":"2026-11-09T03:00:00Z","permissions":"-rw-r--r--","struct_type":"node"}\n' \
+		"$(basename "$2")" "$type" "$2" "$size"
+}
+
+# included: the file $1 of a restore is one of the --include paths, or in one
+included() {
+	[ -z "$includes" ] && return 0
+	while IFS= read -r inc; do
+		[ -n "$inc" ] || continue
+		case "$1" in
+		"$inc"|"$inc"/*) return 0;;
+		esac
+	done <<INCLUDES
+$includes
+INCLUDES
+	return 1
 }
 
 # json_list: the lines of a file as a JSON list of strings
@@ -373,6 +414,106 @@ snapshots)
 		out="$out${out:+,}$(cat "$repo/snapshots/$name/json")"
 	done
 	echo "[$out]";;
+ls)
+	shift
+	[ "$1" = --json ] && shift
+	open_repo
+	snap=$(find_snapshot "$1") || exit 1
+	dir=$2
+	files="$repo/snapshots/$snap/files"
+	printf '{"time":"2026-11-09T03:00:00Z","id":"%s","struct_type":"snapshot","message_type":"snapshot"}\n' "$1"
+	# a path the snapshot does not hold lists nothing, as restic does
+	[ -e "$files$dir" ] || exit 0
+	[ "$dir" = / ] || node "$files$dir" "$dir"
+	if [ -d "$files$dir" ]; then
+		for entry in $(ls "$files$dir"); do
+			node "$files$dir/$entry" "${dir%/}/$entry"
+		done
+	fi;;
+restore)
+	shift
+	spec=$1
+	shift
+	to=; includes=; delete=; dry=
+	while [ $# -gt 0 ]; do
+		case "$1" in
+		--json|-v|-vv) shift;;
+		--target) to=$2; shift 2;;
+		--include) includes="$includes
+$2"; shift 2;;
+		--delete) delete=1; shift;;
+		--dry-run) dry=1; shift;;
+		*) echo "Fatal: the fake restic knows no restore flag $1" >&2; exit 1;;
+		esac
+	done
+	open_repo
+	snap=$(find_snapshot "${spec%%:*}") || exit 1
+	sub=${spec#*:}
+	from="$repo/snapshots/$snap/files${sub%/}"
+	if [ ! -d "$from" ]; then
+		echo "Fatal: cannot restore $sub of snapshot ${spec%%:*}: not a directory" >&2
+		exit 1
+	fi
+	to=$(located "$to")
+	[ -n "$dry" ] || mkdir -p "$to"
+	total=0; restored=0; skipped=0; bytes=0; rbytes=0; sbytes=0
+	list=$(cd "$from" && find . -type f | sed 's|^\.||' | sort)
+	while IFS= read -r item; do
+		[ -n "$item" ] && included "$item" || continue
+		size=$(wc -c < "$from$item")
+		total=$((total + 1)); bytes=$((bytes + size))
+		if [ -f "$to$item" ] && cmp -s "$from$item" "$to$item"; then
+			skipped=$((skipped + 1)); sbytes=$((sbytes + size)); action=unchanged
+		else
+			action=restored
+			[ -f "$to$item" ] && action=updated
+			restored=$((restored + 1)); rbytes=$((rbytes + size))
+			if [ -z "$dry" ]; then
+				mkdir -p "$(dirname "$to$item")"
+				cp "$from$item" "$to$item"
+			fi
+		fi
+		printf '{"message_type":"verbose_status","action":"%s","item":"%s","size":%d}\n' "$action" "$item" "$size"
+	done <<FILES
+$list
+FILES
+	if [ -n "$delete" ] && [ -d "$to" ]; then
+		list=$(cd "$to" && find . -type f | sed 's|^\.||' | sort)
+		while IFS= read -r item; do
+			[ -n "$item" ] && included "$item" || continue
+			[ -f "$from$item" ] && continue
+			[ -n "$dry" ] || rm -f "$to$item"
+			printf '{"message_type":"verbose_status","action":"deleted","item":"%s","size":0}\n' "$item"
+		done <<FILES
+$list
+FILES
+	fi
+	printf '{"message_type":"status","seconds_elapsed":1,"percent_done":1,"total_files":%d,"files_restored":%d,"total_bytes":%d,"bytes_restored":%d}\n' "$total" "$restored" "$bytes" "$rbytes"
+	printf '{"message_type":"summary","seconds_elapsed":1,"total_files":%d,"files_restored":%d,"files_skipped":%d,"total_bytes":%d,"bytes_restored":%d,"bytes_skipped":%d}\n' \
+		"$total" "$restored" "$skipped" "$bytes" "$rbytes" "$sbytes";;
+dump)
+	shift
+	archive=
+	if [ "$1" = --archive ]; then
+		archive=$2
+		shift 2
+	fi
+	open_repo
+	snap=$(find_snapshot "${1%%:*}") || exit 1
+	sub=${1#*:}
+	from="$repo/snapshots/$snap/files${sub%/}"
+	if [ "$2" = / ]; then
+		if [ "$archive" != tar ] || [ ! -d "$from" ]; then
+			echo "Fatal: the fake restic dumps a directory as tar only" >&2
+			exit 1
+		fi
+		tar -C "$from" -cf - .
+	elif [ -f "$from$2" ]; then
+		cat "$from$2"
+	else
+		echo "Fatal: cannot dump file: path \"$2\" not found in snapshot" >&2
+		exit 1
+	fi;;
 *)
 	echo "Fatal: the fake restic knows no command $1" >&2
 	exit 1;;
@@ -566,6 +707,7 @@ func RunJobs(engine *fakedocker.Engine, tool Tool) {
 		env := Env(job.Env)
 		args := slices.Clone(job.Cmd[1:])
 		var sources []string
+		restores := map[string]string{}
 		mounts, _ := job.Host["Mounts"].([]any)
 		for _, raw := range mounts {
 			mount, _ := raw.(map[string]any)
@@ -587,6 +729,19 @@ func RunJobs(engine *fakedocker.Engine, tool Tool) {
 				if env["RESTIC_REPOSITORY"] == backup.LocalMount {
 					env["RESTIC_REPOSITORY"] = source
 				}
+			case strings.HasPrefix(target, "/restore/"):
+				// where a restore writes: read-only in a dry run
+				if dryRun(args) && mount["ReadOnly"] != true {
+					return fakedocker.JobResult{Code: 125, Stderr: "error: a dry run mounts " + target + " writable"}
+				}
+				if mount["Type"] == "volume" {
+					source = engine.VolumeDir(source)
+				} else if options, _ := mount["BindOptions"].(map[string]any); options["CreateMountpoint"] == true {
+					if err := os.MkdirAll(source, 0o755); err != nil { //nolint:gosec // as the Engine makes it
+						return fakedocker.JobResult{Code: 125, Stderr: err.Error()}
+					}
+				}
+				restores[target] = source
 			case mount["Type"] == "volume" && strings.HasPrefix(target, "/volumes/"), mount["Type"] == "bind":
 				if mount["ReadOnly"] != true {
 					return fakedocker.JobResult{Code: 125, Stderr: "error: a backup job mounts " + target + " writable"}
@@ -598,6 +753,27 @@ func RunJobs(engine *fakedocker.Engine, tool Tool) {
 			}
 		}
 		env["FAKE_RESTIC_MOUNTS"] = strings.Join(sources, "\n")
+		// a restore's destinations are where the job mounts them; one a
+		// dry run does not mount is nowhere
+		if i := slices.Index(args, "--spec"); i >= 0 && i+1 < len(args) {
+			spec, err := restoreTargets(args[i+1], restores)
+			if err != nil {
+				return fakedocker.JobResult{Code: 125, Stderr: err.Error()}
+			}
+			args[i+1] = spec
+		}
+		// a download is written in the job's own /tmp, which the agent
+		// reads out of it once it ended
+		out, written := "", ""
+		if i := slices.Index(args, "--out"); i >= 0 && i+1 < len(args) {
+			dir, err := os.MkdirTemp("", "download")
+			if err != nil {
+				return fakedocker.JobResult{Code: 125, Stderr: err.Error()}
+			}
+			defer os.RemoveAll(dir)
+			out, written = args[i+1], filepath.Join(dir, "download")
+			args[i+1] = written
+		}
 		if i := slices.Index(args, "--relay"); i >= 0 && i+1 < len(args) {
 			dir, err := os.MkdirTemp("", "relay")
 			if err != nil {
@@ -632,6 +808,9 @@ func RunJobs(engine *fakedocker.Engine, tool Tool) {
 			fmt.Fprintln(stderr, "error:", err)
 		}
 		result := fakedocker.JobResult{Stdout: stdout.String()}
+		if content, readErr := os.ReadFile(written); written != "" && readErr == nil { //nolint:gosec // the job's own file
+			result.Files = map[string][]byte{out: content}
+		}
 		if buffered, ok := stderr.(*bytes.Buffer); ok {
 			result.Stderr = buffered.String()
 		}
@@ -640,4 +819,35 @@ func RunJobs(engine *fakedocker.Engine, tool Tool) {
 		}
 		return result
 	}
+}
+
+// dryRun tells whether a job's backup tool runs a restore's dry run.
+func dryRun(args []string) bool {
+	i := slices.Index(args, "--spec")
+	if i < 0 || i+1 >= len(args) {
+		return false
+	}
+	var spec struct {
+		DryRun bool `json:"dry_run"`
+	}
+	return json.Unmarshal([]byte(args[i+1]), &spec) == nil && spec.DryRun
+}
+
+// restoreTargets puts in a restore's spec where the job's directories are
+// mounted: the job's /restore/<n> are directories of the test.
+func restoreTargets(raw string, restores map[string]string) (string, error) {
+	spec := map[string]any{}
+	if err := json.Unmarshal([]byte(raw), &spec); err != nil {
+		return "", fmt.Errorf("error: the restore's spec: %w", err)
+	}
+	parts, _ := spec["parts"].([]any)
+	for _, raw := range parts {
+		part, _ := raw.(map[string]any)
+		target, _ := part["target"].(string)
+		if dir, ok := restores[target]; ok {
+			part["target"] = dir
+		}
+	}
+	out, err := json.Marshal(spec)
+	return string(out), err
 }

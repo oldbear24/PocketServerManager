@@ -185,6 +185,7 @@ func (p *Panel) Register() {
 	p.registerProvision()
 	p.registerBackups()
 	p.registerBackupJobs()
+	p.registerBackupRestores()
 
 	p.App.OnServe().BindFunc(func(e *core.ServeEvent) error {
 		// PocketBase's default installer opens the machine's default browser with a
@@ -235,6 +236,7 @@ func (p *Panel) Register() {
 		p.bindLANRoutes(group)
 		p.bindBackupRoutes(group)
 		p.bindBackupJobRoutes(group)
+		p.bindBackupRestoreRoutes(group)
 		// setups of new sites that a restart interrupted go on
 		p.later.after(edgeSettle, p.resumeProvisions)
 		p.Commands.BindRoutes(group)

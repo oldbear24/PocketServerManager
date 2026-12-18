@@ -102,14 +102,22 @@ func site(c *agentv1.Command) string {
 }
 
 func backup(c *agentv1.Command) string {
+	// a restore only reads the repository, beside its backups (#30): one
+	// that writes runs after another one of its server, as both may stop
+	// the same containers or write the same place; a dry run or a download
+	// writes nothing, and waits for nothing
+	if restore := c.GetBackupRestore(); restore != nil {
+		if restore.GetDryRun() || restore.GetDownload() != nil {
+			return ""
+		}
+		return "backup-restore"
+	}
 	var repository *agentv1.BackupRepository
 	switch p := c.GetPayload().(type) {
 	case *agentv1.Command_BackupInit:
 		repository = p.BackupInit.GetRepository()
 	case *agentv1.Command_BackupRun:
 		repository = p.BackupRun.GetRepository()
-	case *agentv1.Command_BackupRestore:
-		repository = p.BackupRestore.GetRepository()
 	case *agentv1.Command_BackupCheck:
 		repository = p.BackupCheck.GetRepository()
 	case *agentv1.Command_BackupUnlock:

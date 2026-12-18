@@ -4998,21 +4998,38 @@ func (x *BackupRetention) GetYearly() int32 {
 	return 0
 }
 
-// BackupRestore restores a snapshot in a job container.
+// BackupRestore restores directories of a snapshot in a job container, which
+// mounts only where they go (#30), or sends one of them to the panel as a
+// download. The containers that use a destination are stopped while it is
+// restored, and started again afterwards.
 type BackupRestore struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// repository is the source repository.
 	Repository *BackupRepository `protobuf:"bytes,1,opt,name=repository,proto3" json:"repository,omitempty"`
 	// snapshot_id is the snapshot to restore.
 	SnapshotId string `protobuf:"bytes,2,opt,name=snapshot_id,json=snapshotId,proto3" json:"snapshot_id,omitempty"`
-	// target_volume is the destination volume, if any.
+	// target_volume is not used: parts say where each directory goes.
 	TargetVolume string `protobuf:"bytes,3,opt,name=target_volume,json=targetVolume,proto3" json:"target_volume,omitempty"`
-	// target_path is the destination host path, if any.
+	// target_path is not used: parts say where each directory goes.
 	TargetPath string `protobuf:"bytes,4,opt,name=target_path,json=targetPath,proto3" json:"target_path,omitempty"`
-	// include limits the restore to these paths.
+	// include is not used: each part says what of its directory it restores.
 	Include []string `protobuf:"bytes,5,rep,name=include,proto3" json:"include,omitempty"`
-	// dry_run lists what would be restored without changing anything.
-	DryRun        bool `protobuf:"varint,6,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	// dry_run says what would be restored, overwritten and removed, and which
+	// containers would stop, without changing anything.
+	DryRun bool `protobuf:"varint,6,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	// parts are what is restored, and where.
+	Parts []*BackupRestorePart `protobuf:"bytes,7,rep,name=parts,proto3" json:"parts,omitempty"`
+	// overwrite allows destinations that hold files already; without it a
+	// restore refuses them, and restores nothing.
+	Overwrite bool `protobuf:"varint,8,opt,name=overwrite,proto3" json:"overwrite,omitempty"`
+	// delete removes from a destination what the snapshot does not hold,
+	// within what is restored, so that it is as the snapshot was.
+	Delete bool `protobuf:"varint,9,opt,name=delete,proto3" json:"delete,omitempty"`
+	// download, when set, sends a file or a directory of the snapshot to the
+	// panel instead of restoring anything; parts are then empty.
+	Download *BackupDownload `protobuf:"bytes,10,opt,name=download,proto3" json:"download,omitempty"`
+	// restore_id is the panel's record of the restore.
+	RestoreId     string `protobuf:"bytes,11,opt,name=restore_id,json=restoreId,proto3" json:"restore_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5089,6 +5106,174 @@ func (x *BackupRestore) GetDryRun() bool {
 	return false
 }
 
+func (x *BackupRestore) GetParts() []*BackupRestorePart {
+	if x != nil {
+		return x.Parts
+	}
+	return nil
+}
+
+func (x *BackupRestore) GetOverwrite() bool {
+	if x != nil {
+		return x.Overwrite
+	}
+	return false
+}
+
+func (x *BackupRestore) GetDelete() bool {
+	if x != nil {
+		return x.Delete
+	}
+	return false
+}
+
+func (x *BackupRestore) GetDownload() *BackupDownload {
+	if x != nil {
+		return x.Download
+	}
+	return nil
+}
+
+func (x *BackupRestore) GetRestoreId() string {
+	if x != nil {
+		return x.RestoreId
+	}
+	return ""
+}
+
+// BackupRestorePart is a directory of a snapshot, or a file, and where it is
+// restored: a Docker volume, made when it is missing, or a directory of the
+// server, at its top.
+type BackupRestorePart struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// source is a directory of the snapshot, such as /volumes/<name>, or a
+	// file, such as a database dump.
+	Source string `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
+	// include limits the restore to these files and directories of source,
+	// relative to it, such as /config.json; none restores all of it.
+	Include []string `protobuf:"bytes,2,rep,name=include,proto3" json:"include,omitempty"`
+	// volume is the destination volume.
+	Volume string `protobuf:"bytes,3,opt,name=volume,proto3" json:"volume,omitempty"`
+	// path is the destination directory of the server.
+	Path          string `protobuf:"bytes,4,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BackupRestorePart) Reset() {
+	*x = BackupRestorePart{}
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BackupRestorePart) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BackupRestorePart) ProtoMessage() {}
+
+func (x *BackupRestorePart) ProtoReflect() protoreflect.Message {
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BackupRestorePart.ProtoReflect.Descriptor instead.
+func (*BackupRestorePart) Descriptor() ([]byte, []int) {
+	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{53}
+}
+
+func (x *BackupRestorePart) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *BackupRestorePart) GetInclude() []string {
+	if x != nil {
+		return x.Include
+	}
+	return nil
+}
+
+func (x *BackupRestorePart) GetVolume() string {
+	if x != nil {
+		return x.Volume
+	}
+	return ""
+}
+
+func (x *BackupRestorePart) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+// BackupDownload is a file or a directory of a snapshot that the agent
+// uploads to the panel: a file as it is, a directory as a tar archive.
+type BackupDownload struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// source is the file or directory of the snapshot.
+	Source string `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
+	// file_name is the name of the download.
+	FileName      string `protobuf:"bytes,2,opt,name=file_name,json=fileName,proto3" json:"file_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BackupDownload) Reset() {
+	*x = BackupDownload{}
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BackupDownload) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BackupDownload) ProtoMessage() {}
+
+func (x *BackupDownload) ProtoReflect() protoreflect.Message {
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BackupDownload.ProtoReflect.Descriptor instead.
+func (*BackupDownload) Descriptor() ([]byte, []int) {
+	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{54}
+}
+
+func (x *BackupDownload) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *BackupDownload) GetFileName() string {
+	if x != nil {
+		return x.FileName
+	}
+	return ""
+}
+
 // BackupSnapshots lists the snapshots of a repository.
 type BackupSnapshots struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -5102,7 +5287,7 @@ type BackupSnapshots struct {
 
 func (x *BackupSnapshots) Reset() {
 	*x = BackupSnapshots{}
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[53]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5114,7 +5299,7 @@ func (x *BackupSnapshots) String() string {
 func (*BackupSnapshots) ProtoMessage() {}
 
 func (x *BackupSnapshots) ProtoReflect() protoreflect.Message {
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[53]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5127,7 +5312,7 @@ func (x *BackupSnapshots) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupSnapshots.ProtoReflect.Descriptor instead.
 func (*BackupSnapshots) Descriptor() ([]byte, []int) {
-	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{53}
+	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *BackupSnapshots) GetRepository() *BackupRepository {
@@ -5159,7 +5344,7 @@ type BackupBrowse struct {
 
 func (x *BackupBrowse) Reset() {
 	*x = BackupBrowse{}
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[54]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5171,7 +5356,7 @@ func (x *BackupBrowse) String() string {
 func (*BackupBrowse) ProtoMessage() {}
 
 func (x *BackupBrowse) ProtoReflect() protoreflect.Message {
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[54]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5184,7 +5369,7 @@ func (x *BackupBrowse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupBrowse.ProtoReflect.Descriptor instead.
 func (*BackupBrowse) Descriptor() ([]byte, []int) {
-	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{54}
+	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *BackupBrowse) GetRepository() *BackupRepository {
@@ -5221,7 +5406,7 @@ type BackupCheck struct {
 
 func (x *BackupCheck) Reset() {
 	*x = BackupCheck{}
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[55]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5233,7 +5418,7 @@ func (x *BackupCheck) String() string {
 func (*BackupCheck) ProtoMessage() {}
 
 func (x *BackupCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[55]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5246,7 +5431,7 @@ func (x *BackupCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupCheck.ProtoReflect.Descriptor instead.
 func (*BackupCheck) Descriptor() ([]byte, []int) {
-	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{55}
+	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *BackupCheck) GetRepository() *BackupRepository {
@@ -5274,7 +5459,7 @@ type BackupUnlock struct {
 
 func (x *BackupUnlock) Reset() {
 	*x = BackupUnlock{}
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[56]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5286,7 +5471,7 @@ func (x *BackupUnlock) String() string {
 func (*BackupUnlock) ProtoMessage() {}
 
 func (x *BackupUnlock) ProtoReflect() protoreflect.Message {
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[56]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5299,7 +5484,7 @@ func (x *BackupUnlock) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupUnlock.ProtoReflect.Descriptor instead.
 func (*BackupUnlock) Descriptor() ([]byte, []int) {
-	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{56}
+	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *BackupUnlock) GetRepository() *BackupRepository {
@@ -5332,7 +5517,7 @@ type BackupForget struct {
 
 func (x *BackupForget) Reset() {
 	*x = BackupForget{}
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[57]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5344,7 +5529,7 @@ func (x *BackupForget) String() string {
 func (*BackupForget) ProtoMessage() {}
 
 func (x *BackupForget) ProtoReflect() protoreflect.Message {
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[57]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5357,7 +5542,7 @@ func (x *BackupForget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupForget.ProtoReflect.Descriptor instead.
 func (*BackupForget) Descriptor() ([]byte, []int) {
-	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{57}
+	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *BackupForget) GetRepository() *BackupRepository {
@@ -5427,7 +5612,7 @@ type AgentUpdate struct {
 
 func (x *AgentUpdate) Reset() {
 	*x = AgentUpdate{}
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[58]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5439,7 +5624,7 @@ func (x *AgentUpdate) String() string {
 func (*AgentUpdate) ProtoMessage() {}
 
 func (x *AgentUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[58]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5452,7 +5637,7 @@ func (x *AgentUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentUpdate.ProtoReflect.Descriptor instead.
 func (*AgentUpdate) Descriptor() ([]byte, []int) {
-	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{58}
+	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *AgentUpdate) GetAgentImage() string {
@@ -5492,7 +5677,7 @@ type AgentRestart struct {
 
 func (x *AgentRestart) Reset() {
 	*x = AgentRestart{}
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[59]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5504,7 +5689,7 @@ func (x *AgentRestart) String() string {
 func (*AgentRestart) ProtoMessage() {}
 
 func (x *AgentRestart) ProtoReflect() protoreflect.Message {
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[59]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5517,7 +5702,7 @@ func (x *AgentRestart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentRestart.ProtoReflect.Descriptor instead.
 func (*AgentRestart) Descriptor() ([]byte, []int) {
-	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{59}
+	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{61}
 }
 
 // AgentRotateCertificate rotates the agent's certificate now.
@@ -5529,7 +5714,7 @@ type AgentRotateCertificate struct {
 
 func (x *AgentRotateCertificate) Reset() {
 	*x = AgentRotateCertificate{}
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[60]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5541,7 +5726,7 @@ func (x *AgentRotateCertificate) String() string {
 func (*AgentRotateCertificate) ProtoMessage() {}
 
 func (x *AgentRotateCertificate) ProtoReflect() protoreflect.Message {
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[60]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5554,7 +5739,7 @@ func (x *AgentRotateCertificate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentRotateCertificate.ProtoReflect.Descriptor instead.
 func (*AgentRotateCertificate) Descriptor() ([]byte, []int) {
-	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{60}
+	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{62}
 }
 
 // AgentDiagnostics builds a debug bundle and uploads it with UploadArtifact.
@@ -5568,7 +5753,7 @@ type AgentDiagnostics struct {
 
 func (x *AgentDiagnostics) Reset() {
 	*x = AgentDiagnostics{}
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[61]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5580,7 +5765,7 @@ func (x *AgentDiagnostics) String() string {
 func (*AgentDiagnostics) ProtoMessage() {}
 
 func (x *AgentDiagnostics) ProtoReflect() protoreflect.Message {
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[61]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5593,7 +5778,7 @@ func (x *AgentDiagnostics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentDiagnostics.ProtoReflect.Descriptor instead.
 func (*AgentDiagnostics) Descriptor() ([]byte, []int) {
-	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{61}
+	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *AgentDiagnostics) GetLogLines() int32 {
@@ -5617,7 +5802,7 @@ type AgentSetLogLevel struct {
 
 func (x *AgentSetLogLevel) Reset() {
 	*x = AgentSetLogLevel{}
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[62]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5629,7 +5814,7 @@ func (x *AgentSetLogLevel) String() string {
 func (*AgentSetLogLevel) ProtoMessage() {}
 
 func (x *AgentSetLogLevel) ProtoReflect() protoreflect.Message {
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[62]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5642,7 +5827,7 @@ func (x *AgentSetLogLevel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentSetLogLevel.ProtoReflect.Descriptor instead.
 func (*AgentSetLogLevel) Descriptor() ([]byte, []int) {
-	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{62}
+	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *AgentSetLogLevel) GetLevel() string {
@@ -5688,7 +5873,7 @@ type DnsRewrite struct {
 
 func (x *DnsRewrite) Reset() {
 	*x = DnsRewrite{}
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[63]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5700,7 +5885,7 @@ func (x *DnsRewrite) String() string {
 func (*DnsRewrite) ProtoMessage() {}
 
 func (x *DnsRewrite) ProtoReflect() protoreflect.Message {
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[63]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5713,7 +5898,7 @@ func (x *DnsRewrite) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DnsRewrite.ProtoReflect.Descriptor instead.
 func (*DnsRewrite) Descriptor() ([]byte, []int) {
-	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{63}
+	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *DnsRewrite) GetProviderId() string {
@@ -5787,7 +5972,7 @@ type DnsRewriteRecord struct {
 
 func (x *DnsRewriteRecord) Reset() {
 	*x = DnsRewriteRecord{}
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[64]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5799,7 +5984,7 @@ func (x *DnsRewriteRecord) String() string {
 func (*DnsRewriteRecord) ProtoMessage() {}
 
 func (x *DnsRewriteRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[64]
+	mi := &file_pocketcloud_agent_v1_commands_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5812,7 +5997,7 @@ func (x *DnsRewriteRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DnsRewriteRecord.ProtoReflect.Descriptor instead.
 func (*DnsRewriteRecord) Descriptor() ([]byte, []int) {
-	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{64}
+	return file_pocketcloud_agent_v1_commands_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *DnsRewriteRecord) GetName() string {
@@ -6275,7 +6460,7 @@ const file_pocketcloud_agent_v1_commands_proto_rawDesc = "" +
 	"\x05daily\x18\x03 \x01(\x05R\x05daily\x12\x16\n" +
 	"\x06weekly\x18\x04 \x01(\x05R\x06weekly\x12\x18\n" +
 	"\amonthly\x18\x05 \x01(\x05R\amonthly\x12\x16\n" +
-	"\x06yearly\x18\x06 \x01(\x05R\x06yearly\"\xf1\x01\n" +
+	"\x06yearly\x18\x06 \x01(\x05R\x06yearly\"\xc7\x03\n" +
 	"\rBackupRestore\x12F\n" +
 	"\n" +
 	"repository\x18\x01 \x01(\v2&.pocketcloud.agent.v1.BackupRepositoryR\n" +
@@ -6286,7 +6471,22 @@ const file_pocketcloud_agent_v1_commands_proto_rawDesc = "" +
 	"\vtarget_path\x18\x04 \x01(\tR\n" +
 	"targetPath\x12\x18\n" +
 	"\ainclude\x18\x05 \x03(\tR\ainclude\x12\x17\n" +
-	"\adry_run\x18\x06 \x01(\bR\x06dryRun\"m\n" +
+	"\adry_run\x18\x06 \x01(\bR\x06dryRun\x12=\n" +
+	"\x05parts\x18\a \x03(\v2'.pocketcloud.agent.v1.BackupRestorePartR\x05parts\x12\x1c\n" +
+	"\toverwrite\x18\b \x01(\bR\toverwrite\x12\x16\n" +
+	"\x06delete\x18\t \x01(\bR\x06delete\x12@\n" +
+	"\bdownload\x18\n" +
+	" \x01(\v2$.pocketcloud.agent.v1.BackupDownloadR\bdownload\x12\x1d\n" +
+	"\n" +
+	"restore_id\x18\v \x01(\tR\trestoreId\"q\n" +
+	"\x11BackupRestorePart\x12\x16\n" +
+	"\x06source\x18\x01 \x01(\tR\x06source\x12\x18\n" +
+	"\ainclude\x18\x02 \x03(\tR\ainclude\x12\x16\n" +
+	"\x06volume\x18\x03 \x01(\tR\x06volume\x12\x12\n" +
+	"\x04path\x18\x04 \x01(\tR\x04path\"E\n" +
+	"\x0eBackupDownload\x12\x16\n" +
+	"\x06source\x18\x01 \x01(\tR\x06source\x12\x1b\n" +
+	"\tfile_name\x18\x02 \x01(\tR\bfileName\"m\n" +
 	"\x0fBackupSnapshots\x12F\n" +
 	"\n" +
 	"repository\x18\x01 \x01(\v2&.pocketcloud.agent.v1.BackupRepositoryR\n" +
@@ -6370,7 +6570,7 @@ func file_pocketcloud_agent_v1_commands_proto_rawDescGZIP() []byte {
 }
 
 var file_pocketcloud_agent_v1_commands_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_pocketcloud_agent_v1_commands_proto_msgTypes = make([]protoimpl.MessageInfo, 77)
+var file_pocketcloud_agent_v1_commands_proto_msgTypes = make([]protoimpl.MessageInfo, 79)
 var file_pocketcloud_agent_v1_commands_proto_goTypes = []any{
 	(DnsRewriteOp)(0),              // 0: pocketcloud.agent.v1.DnsRewriteOp
 	(*Command)(nil),                // 1: pocketcloud.agent.v1.Command
@@ -6426,136 +6626,140 @@ var file_pocketcloud_agent_v1_commands_proto_goTypes = []any{
 	(*BackupRun)(nil),              // 51: pocketcloud.agent.v1.BackupRun
 	(*BackupRetention)(nil),        // 52: pocketcloud.agent.v1.BackupRetention
 	(*BackupRestore)(nil),          // 53: pocketcloud.agent.v1.BackupRestore
-	(*BackupSnapshots)(nil),        // 54: pocketcloud.agent.v1.BackupSnapshots
-	(*BackupBrowse)(nil),           // 55: pocketcloud.agent.v1.BackupBrowse
-	(*BackupCheck)(nil),            // 56: pocketcloud.agent.v1.BackupCheck
-	(*BackupUnlock)(nil),           // 57: pocketcloud.agent.v1.BackupUnlock
-	(*BackupForget)(nil),           // 58: pocketcloud.agent.v1.BackupForget
-	(*AgentUpdate)(nil),            // 59: pocketcloud.agent.v1.AgentUpdate
-	(*AgentRestart)(nil),           // 60: pocketcloud.agent.v1.AgentRestart
-	(*AgentRotateCertificate)(nil), // 61: pocketcloud.agent.v1.AgentRotateCertificate
-	(*AgentDiagnostics)(nil),       // 62: pocketcloud.agent.v1.AgentDiagnostics
-	(*AgentSetLogLevel)(nil),       // 63: pocketcloud.agent.v1.AgentSetLogLevel
-	(*DnsRewrite)(nil),             // 64: pocketcloud.agent.v1.DnsRewrite
-	(*DnsRewriteRecord)(nil),       // 65: pocketcloud.agent.v1.DnsRewriteRecord
-	nil,                            // 66: pocketcloud.agent.v1.StackDeploy.SecretsEntry
-	nil,                            // 67: pocketcloud.agent.v1.StackPull.SecretsEntry
-	nil,                            // 68: pocketcloud.agent.v1.SitePhpDeploy.EnvEntry
-	nil,                            // 69: pocketcloud.agent.v1.SitePhpDeploy.SecretsEntry
-	nil,                            // 70: pocketcloud.agent.v1.SitePhpDeploy.FilesEntry
-	nil,                            // 71: pocketcloud.agent.v1.SitePhpApply.EnvEntry
-	nil,                            // 72: pocketcloud.agent.v1.SitePhpApply.SecretsEntry
-	nil,                            // 73: pocketcloud.agent.v1.DbServerCreate.TuningEntry
-	nil,                            // 74: pocketcloud.agent.v1.EdgeApply.SecretsEntry
-	nil,                            // 75: pocketcloud.agent.v1.BackupRepository.EnvEntry
-	nil,                            // 76: pocketcloud.agent.v1.BackupRepository.OptionsEntry
-	nil,                            // 77: pocketcloud.agent.v1.BackupRun.EnvEntry
-	(*timestamppb.Timestamp)(nil),  // 78: google.protobuf.Timestamp
+	(*BackupRestorePart)(nil),      // 54: pocketcloud.agent.v1.BackupRestorePart
+	(*BackupDownload)(nil),         // 55: pocketcloud.agent.v1.BackupDownload
+	(*BackupSnapshots)(nil),        // 56: pocketcloud.agent.v1.BackupSnapshots
+	(*BackupBrowse)(nil),           // 57: pocketcloud.agent.v1.BackupBrowse
+	(*BackupCheck)(nil),            // 58: pocketcloud.agent.v1.BackupCheck
+	(*BackupUnlock)(nil),           // 59: pocketcloud.agent.v1.BackupUnlock
+	(*BackupForget)(nil),           // 60: pocketcloud.agent.v1.BackupForget
+	(*AgentUpdate)(nil),            // 61: pocketcloud.agent.v1.AgentUpdate
+	(*AgentRestart)(nil),           // 62: pocketcloud.agent.v1.AgentRestart
+	(*AgentRotateCertificate)(nil), // 63: pocketcloud.agent.v1.AgentRotateCertificate
+	(*AgentDiagnostics)(nil),       // 64: pocketcloud.agent.v1.AgentDiagnostics
+	(*AgentSetLogLevel)(nil),       // 65: pocketcloud.agent.v1.AgentSetLogLevel
+	(*DnsRewrite)(nil),             // 66: pocketcloud.agent.v1.DnsRewrite
+	(*DnsRewriteRecord)(nil),       // 67: pocketcloud.agent.v1.DnsRewriteRecord
+	nil,                            // 68: pocketcloud.agent.v1.StackDeploy.SecretsEntry
+	nil,                            // 69: pocketcloud.agent.v1.StackPull.SecretsEntry
+	nil,                            // 70: pocketcloud.agent.v1.SitePhpDeploy.EnvEntry
+	nil,                            // 71: pocketcloud.agent.v1.SitePhpDeploy.SecretsEntry
+	nil,                            // 72: pocketcloud.agent.v1.SitePhpDeploy.FilesEntry
+	nil,                            // 73: pocketcloud.agent.v1.SitePhpApply.EnvEntry
+	nil,                            // 74: pocketcloud.agent.v1.SitePhpApply.SecretsEntry
+	nil,                            // 75: pocketcloud.agent.v1.DbServerCreate.TuningEntry
+	nil,                            // 76: pocketcloud.agent.v1.EdgeApply.SecretsEntry
+	nil,                            // 77: pocketcloud.agent.v1.BackupRepository.EnvEntry
+	nil,                            // 78: pocketcloud.agent.v1.BackupRepository.OptionsEntry
+	nil,                            // 79: pocketcloud.agent.v1.BackupRun.EnvEntry
+	(*timestamppb.Timestamp)(nil),  // 80: google.protobuf.Timestamp
 }
 var file_pocketcloud_agent_v1_commands_proto_depIdxs = []int32{
-	78, // 0: pocketcloud.agent.v1.Command.deadline:type_name -> google.protobuf.Timestamp
-	2,  // 1: pocketcloud.agent.v1.Command.container_start:type_name -> pocketcloud.agent.v1.ContainerStart
-	3,  // 2: pocketcloud.agent.v1.Command.container_stop:type_name -> pocketcloud.agent.v1.ContainerStop
-	4,  // 3: pocketcloud.agent.v1.Command.container_restart:type_name -> pocketcloud.agent.v1.ContainerRestart
-	5,  // 4: pocketcloud.agent.v1.Command.container_remove:type_name -> pocketcloud.agent.v1.ContainerRemove
-	7,  // 5: pocketcloud.agent.v1.Command.image_pull:type_name -> pocketcloud.agent.v1.ImagePull
-	8,  // 6: pocketcloud.agent.v1.Command.stack_deploy:type_name -> pocketcloud.agent.v1.StackDeploy
-	9,  // 7: pocketcloud.agent.v1.Command.stack_stop:type_name -> pocketcloud.agent.v1.StackStop
-	10, // 8: pocketcloud.agent.v1.Command.stack_down:type_name -> pocketcloud.agent.v1.StackDown
-	11, // 9: pocketcloud.agent.v1.Command.stack_pull:type_name -> pocketcloud.agent.v1.StackPull
-	12, // 10: pocketcloud.agent.v1.Command.stack_validate:type_name -> pocketcloud.agent.v1.StackValidate
-	13, // 11: pocketcloud.agent.v1.Command.stack_restart:type_name -> pocketcloud.agent.v1.StackRestart
-	14, // 12: pocketcloud.agent.v1.Command.stack_import:type_name -> pocketcloud.agent.v1.StackImport
-	15, // 13: pocketcloud.agent.v1.Command.logs_follow:type_name -> pocketcloud.agent.v1.LogsFollow
-	16, // 14: pocketcloud.agent.v1.Command.logs_stop:type_name -> pocketcloud.agent.v1.LogsStop
-	17, // 15: pocketcloud.agent.v1.Command.exec_start:type_name -> pocketcloud.agent.v1.ExecStart
-	19, // 16: pocketcloud.agent.v1.Command.exec_stop:type_name -> pocketcloud.agent.v1.ExecStop
-	20, // 17: pocketcloud.agent.v1.Command.site_deploy:type_name -> pocketcloud.agent.v1.SiteDeploy
-	22, // 18: pocketcloud.agent.v1.Command.site_rollback:type_name -> pocketcloud.agent.v1.SiteRollback
-	23, // 19: pocketcloud.agent.v1.Command.site_remove:type_name -> pocketcloud.agent.v1.SiteRemove
-	24, // 20: pocketcloud.agent.v1.Command.site_php_apply:type_name -> pocketcloud.agent.v1.SitePhpApply
-	26, // 21: pocketcloud.agent.v1.Command.site_php_status:type_name -> pocketcloud.agent.v1.SitePhpStatus
-	27, // 22: pocketcloud.agent.v1.Command.site_php_mail:type_name -> pocketcloud.agent.v1.SitePhpMail
-	25, // 23: pocketcloud.agent.v1.Command.site_detect:type_name -> pocketcloud.agent.v1.SiteDetect
-	28, // 24: pocketcloud.agent.v1.Command.task_run:type_name -> pocketcloud.agent.v1.TaskRun
-	29, // 25: pocketcloud.agent.v1.Command.db_server_create:type_name -> pocketcloud.agent.v1.DbServerCreate
-	30, // 26: pocketcloud.agent.v1.Command.db_server_upgrade:type_name -> pocketcloud.agent.v1.DbServerUpgrade
-	31, // 27: pocketcloud.agent.v1.Command.db_server_remove:type_name -> pocketcloud.agent.v1.DbServerRemove
-	33, // 28: pocketcloud.agent.v1.Command.db_database_create:type_name -> pocketcloud.agent.v1.DbDatabaseCreate
-	34, // 29: pocketcloud.agent.v1.Command.db_database_drop:type_name -> pocketcloud.agent.v1.DbDatabaseDrop
-	35, // 30: pocketcloud.agent.v1.Command.db_database_rotate:type_name -> pocketcloud.agent.v1.DbDatabaseRotate
-	36, // 31: pocketcloud.agent.v1.Command.db_database_clone:type_name -> pocketcloud.agent.v1.DbDatabaseClone
-	37, // 32: pocketcloud.agent.v1.Command.db_database_export:type_name -> pocketcloud.agent.v1.DbDatabaseExport
-	38, // 33: pocketcloud.agent.v1.Command.db_network_attach:type_name -> pocketcloud.agent.v1.DbNetworkAttach
-	39, // 34: pocketcloud.agent.v1.Command.db_stats:type_name -> pocketcloud.agent.v1.DbStats
-	40, // 35: pocketcloud.agent.v1.Command.db_adminer_start:type_name -> pocketcloud.agent.v1.DbAdminerStart
-	41, // 36: pocketcloud.agent.v1.Command.db_adminer_stop:type_name -> pocketcloud.agent.v1.DbAdminerStop
-	42, // 37: pocketcloud.agent.v1.Command.db_server_move:type_name -> pocketcloud.agent.v1.DbServerMove
-	44, // 38: pocketcloud.agent.v1.Command.edge_apply:type_name -> pocketcloud.agent.v1.EdgeApply
-	45, // 39: pocketcloud.agent.v1.Command.cert_install:type_name -> pocketcloud.agent.v1.CertInstall
-	46, // 40: pocketcloud.agent.v1.Command.cert_remove:type_name -> pocketcloud.agent.v1.CertRemove
-	47, // 41: pocketcloud.agent.v1.Command.acme_challenge_present:type_name -> pocketcloud.agent.v1.AcmeChallengePresent
-	48, // 42: pocketcloud.agent.v1.Command.acme_challenge_cleanup:type_name -> pocketcloud.agent.v1.AcmeChallengeCleanup
-	50, // 43: pocketcloud.agent.v1.Command.backup_init:type_name -> pocketcloud.agent.v1.BackupInit
-	51, // 44: pocketcloud.agent.v1.Command.backup_run:type_name -> pocketcloud.agent.v1.BackupRun
-	53, // 45: pocketcloud.agent.v1.Command.backup_restore:type_name -> pocketcloud.agent.v1.BackupRestore
-	54, // 46: pocketcloud.agent.v1.Command.backup_snapshots:type_name -> pocketcloud.agent.v1.BackupSnapshots
-	55, // 47: pocketcloud.agent.v1.Command.backup_browse:type_name -> pocketcloud.agent.v1.BackupBrowse
-	56, // 48: pocketcloud.agent.v1.Command.backup_check:type_name -> pocketcloud.agent.v1.BackupCheck
-	57, // 49: pocketcloud.agent.v1.Command.backup_unlock:type_name -> pocketcloud.agent.v1.BackupUnlock
-	58, // 50: pocketcloud.agent.v1.Command.backup_forget:type_name -> pocketcloud.agent.v1.BackupForget
-	59, // 51: pocketcloud.agent.v1.Command.agent_update:type_name -> pocketcloud.agent.v1.AgentUpdate
-	60, // 52: pocketcloud.agent.v1.Command.agent_restart:type_name -> pocketcloud.agent.v1.AgentRestart
-	61, // 53: pocketcloud.agent.v1.Command.agent_rotate_certificate:type_name -> pocketcloud.agent.v1.AgentRotateCertificate
-	62, // 54: pocketcloud.agent.v1.Command.agent_diagnostics:type_name -> pocketcloud.agent.v1.AgentDiagnostics
-	63, // 55: pocketcloud.agent.v1.Command.agent_set_log_level:type_name -> pocketcloud.agent.v1.AgentSetLogLevel
-	64, // 56: pocketcloud.agent.v1.Command.dns_rewrite:type_name -> pocketcloud.agent.v1.DnsRewrite
-	6,  // 57: pocketcloud.agent.v1.ImagePull.auth:type_name -> pocketcloud.agent.v1.RegistryAuth
-	66, // 58: pocketcloud.agent.v1.StackDeploy.secrets:type_name -> pocketcloud.agent.v1.StackDeploy.SecretsEntry
-	6,  // 59: pocketcloud.agent.v1.StackDeploy.registries:type_name -> pocketcloud.agent.v1.RegistryAuth
-	38, // 60: pocketcloud.agent.v1.StackDeploy.db_networks:type_name -> pocketcloud.agent.v1.DbNetworkAttach
-	67, // 61: pocketcloud.agent.v1.StackPull.secrets:type_name -> pocketcloud.agent.v1.StackPull.SecretsEntry
-	6,  // 62: pocketcloud.agent.v1.StackPull.registries:type_name -> pocketcloud.agent.v1.RegistryAuth
-	18, // 63: pocketcloud.agent.v1.ExecStart.size:type_name -> pocketcloud.agent.v1.TerminalSizeHint
-	21, // 64: pocketcloud.agent.v1.SiteDeploy.php:type_name -> pocketcloud.agent.v1.SitePhpDeploy
-	68, // 65: pocketcloud.agent.v1.SitePhpDeploy.env:type_name -> pocketcloud.agent.v1.SitePhpDeploy.EnvEntry
-	69, // 66: pocketcloud.agent.v1.SitePhpDeploy.secrets:type_name -> pocketcloud.agent.v1.SitePhpDeploy.SecretsEntry
-	24, // 67: pocketcloud.agent.v1.SitePhpDeploy.apply:type_name -> pocketcloud.agent.v1.SitePhpApply
-	70, // 68: pocketcloud.agent.v1.SitePhpDeploy.files:type_name -> pocketcloud.agent.v1.SitePhpDeploy.FilesEntry
-	24, // 69: pocketcloud.agent.v1.SiteRollback.apply:type_name -> pocketcloud.agent.v1.SitePhpApply
-	71, // 70: pocketcloud.agent.v1.SitePhpApply.env:type_name -> pocketcloud.agent.v1.SitePhpApply.EnvEntry
-	72, // 71: pocketcloud.agent.v1.SitePhpApply.secrets:type_name -> pocketcloud.agent.v1.SitePhpApply.SecretsEntry
-	73, // 72: pocketcloud.agent.v1.DbServerCreate.tuning:type_name -> pocketcloud.agent.v1.DbServerCreate.TuningEntry
-	32, // 73: pocketcloud.agent.v1.DbDatabaseCreate.connection:type_name -> pocketcloud.agent.v1.DbConnection
-	32, // 74: pocketcloud.agent.v1.DbDatabaseDrop.connection:type_name -> pocketcloud.agent.v1.DbConnection
-	32, // 75: pocketcloud.agent.v1.DbDatabaseRotate.connection:type_name -> pocketcloud.agent.v1.DbConnection
-	32, // 76: pocketcloud.agent.v1.DbDatabaseClone.connection:type_name -> pocketcloud.agent.v1.DbConnection
-	32, // 77: pocketcloud.agent.v1.DbDatabaseExport.connection:type_name -> pocketcloud.agent.v1.DbConnection
-	32, // 78: pocketcloud.agent.v1.DbStats.connection:type_name -> pocketcloud.agent.v1.DbConnection
-	32, // 79: pocketcloud.agent.v1.DbAdminerStart.connection:type_name -> pocketcloud.agent.v1.DbConnection
-	32, // 80: pocketcloud.agent.v1.DbServerMove.source:type_name -> pocketcloud.agent.v1.DbConnection
-	32, // 81: pocketcloud.agent.v1.DbServerMove.target:type_name -> pocketcloud.agent.v1.DbConnection
-	43, // 82: pocketcloud.agent.v1.DbServerMove.databases:type_name -> pocketcloud.agent.v1.DbMoveItem
-	74, // 83: pocketcloud.agent.v1.EdgeApply.secrets:type_name -> pocketcloud.agent.v1.EdgeApply.SecretsEntry
-	75, // 84: pocketcloud.agent.v1.BackupRepository.env:type_name -> pocketcloud.agent.v1.BackupRepository.EnvEntry
-	76, // 85: pocketcloud.agent.v1.BackupRepository.options:type_name -> pocketcloud.agent.v1.BackupRepository.OptionsEntry
-	49, // 86: pocketcloud.agent.v1.BackupInit.repository:type_name -> pocketcloud.agent.v1.BackupRepository
-	49, // 87: pocketcloud.agent.v1.BackupRun.repository:type_name -> pocketcloud.agent.v1.BackupRepository
-	77, // 88: pocketcloud.agent.v1.BackupRun.env:type_name -> pocketcloud.agent.v1.BackupRun.EnvEntry
-	52, // 89: pocketcloud.agent.v1.BackupRun.retention:type_name -> pocketcloud.agent.v1.BackupRetention
-	49, // 90: pocketcloud.agent.v1.BackupRestore.repository:type_name -> pocketcloud.agent.v1.BackupRepository
-	49, // 91: pocketcloud.agent.v1.BackupSnapshots.repository:type_name -> pocketcloud.agent.v1.BackupRepository
-	49, // 92: pocketcloud.agent.v1.BackupBrowse.repository:type_name -> pocketcloud.agent.v1.BackupRepository
-	49, // 93: pocketcloud.agent.v1.BackupCheck.repository:type_name -> pocketcloud.agent.v1.BackupRepository
-	49, // 94: pocketcloud.agent.v1.BackupUnlock.repository:type_name -> pocketcloud.agent.v1.BackupRepository
-	49, // 95: pocketcloud.agent.v1.BackupForget.repository:type_name -> pocketcloud.agent.v1.BackupRepository
-	0,  // 96: pocketcloud.agent.v1.DnsRewrite.op:type_name -> pocketcloud.agent.v1.DnsRewriteOp
-	65, // 97: pocketcloud.agent.v1.DnsRewrite.records:type_name -> pocketcloud.agent.v1.DnsRewriteRecord
-	98, // [98:98] is the sub-list for method output_type
-	98, // [98:98] is the sub-list for method input_type
-	98, // [98:98] is the sub-list for extension type_name
-	98, // [98:98] is the sub-list for extension extendee
-	0,  // [0:98] is the sub-list for field type_name
+	80,  // 0: pocketcloud.agent.v1.Command.deadline:type_name -> google.protobuf.Timestamp
+	2,   // 1: pocketcloud.agent.v1.Command.container_start:type_name -> pocketcloud.agent.v1.ContainerStart
+	3,   // 2: pocketcloud.agent.v1.Command.container_stop:type_name -> pocketcloud.agent.v1.ContainerStop
+	4,   // 3: pocketcloud.agent.v1.Command.container_restart:type_name -> pocketcloud.agent.v1.ContainerRestart
+	5,   // 4: pocketcloud.agent.v1.Command.container_remove:type_name -> pocketcloud.agent.v1.ContainerRemove
+	7,   // 5: pocketcloud.agent.v1.Command.image_pull:type_name -> pocketcloud.agent.v1.ImagePull
+	8,   // 6: pocketcloud.agent.v1.Command.stack_deploy:type_name -> pocketcloud.agent.v1.StackDeploy
+	9,   // 7: pocketcloud.agent.v1.Command.stack_stop:type_name -> pocketcloud.agent.v1.StackStop
+	10,  // 8: pocketcloud.agent.v1.Command.stack_down:type_name -> pocketcloud.agent.v1.StackDown
+	11,  // 9: pocketcloud.agent.v1.Command.stack_pull:type_name -> pocketcloud.agent.v1.StackPull
+	12,  // 10: pocketcloud.agent.v1.Command.stack_validate:type_name -> pocketcloud.agent.v1.StackValidate
+	13,  // 11: pocketcloud.agent.v1.Command.stack_restart:type_name -> pocketcloud.agent.v1.StackRestart
+	14,  // 12: pocketcloud.agent.v1.Command.stack_import:type_name -> pocketcloud.agent.v1.StackImport
+	15,  // 13: pocketcloud.agent.v1.Command.logs_follow:type_name -> pocketcloud.agent.v1.LogsFollow
+	16,  // 14: pocketcloud.agent.v1.Command.logs_stop:type_name -> pocketcloud.agent.v1.LogsStop
+	17,  // 15: pocketcloud.agent.v1.Command.exec_start:type_name -> pocketcloud.agent.v1.ExecStart
+	19,  // 16: pocketcloud.agent.v1.Command.exec_stop:type_name -> pocketcloud.agent.v1.ExecStop
+	20,  // 17: pocketcloud.agent.v1.Command.site_deploy:type_name -> pocketcloud.agent.v1.SiteDeploy
+	22,  // 18: pocketcloud.agent.v1.Command.site_rollback:type_name -> pocketcloud.agent.v1.SiteRollback
+	23,  // 19: pocketcloud.agent.v1.Command.site_remove:type_name -> pocketcloud.agent.v1.SiteRemove
+	24,  // 20: pocketcloud.agent.v1.Command.site_php_apply:type_name -> pocketcloud.agent.v1.SitePhpApply
+	26,  // 21: pocketcloud.agent.v1.Command.site_php_status:type_name -> pocketcloud.agent.v1.SitePhpStatus
+	27,  // 22: pocketcloud.agent.v1.Command.site_php_mail:type_name -> pocketcloud.agent.v1.SitePhpMail
+	25,  // 23: pocketcloud.agent.v1.Command.site_detect:type_name -> pocketcloud.agent.v1.SiteDetect
+	28,  // 24: pocketcloud.agent.v1.Command.task_run:type_name -> pocketcloud.agent.v1.TaskRun
+	29,  // 25: pocketcloud.agent.v1.Command.db_server_create:type_name -> pocketcloud.agent.v1.DbServerCreate
+	30,  // 26: pocketcloud.agent.v1.Command.db_server_upgrade:type_name -> pocketcloud.agent.v1.DbServerUpgrade
+	31,  // 27: pocketcloud.agent.v1.Command.db_server_remove:type_name -> pocketcloud.agent.v1.DbServerRemove
+	33,  // 28: pocketcloud.agent.v1.Command.db_database_create:type_name -> pocketcloud.agent.v1.DbDatabaseCreate
+	34,  // 29: pocketcloud.agent.v1.Command.db_database_drop:type_name -> pocketcloud.agent.v1.DbDatabaseDrop
+	35,  // 30: pocketcloud.agent.v1.Command.db_database_rotate:type_name -> pocketcloud.agent.v1.DbDatabaseRotate
+	36,  // 31: pocketcloud.agent.v1.Command.db_database_clone:type_name -> pocketcloud.agent.v1.DbDatabaseClone
+	37,  // 32: pocketcloud.agent.v1.Command.db_database_export:type_name -> pocketcloud.agent.v1.DbDatabaseExport
+	38,  // 33: pocketcloud.agent.v1.Command.db_network_attach:type_name -> pocketcloud.agent.v1.DbNetworkAttach
+	39,  // 34: pocketcloud.agent.v1.Command.db_stats:type_name -> pocketcloud.agent.v1.DbStats
+	40,  // 35: pocketcloud.agent.v1.Command.db_adminer_start:type_name -> pocketcloud.agent.v1.DbAdminerStart
+	41,  // 36: pocketcloud.agent.v1.Command.db_adminer_stop:type_name -> pocketcloud.agent.v1.DbAdminerStop
+	42,  // 37: pocketcloud.agent.v1.Command.db_server_move:type_name -> pocketcloud.agent.v1.DbServerMove
+	44,  // 38: pocketcloud.agent.v1.Command.edge_apply:type_name -> pocketcloud.agent.v1.EdgeApply
+	45,  // 39: pocketcloud.agent.v1.Command.cert_install:type_name -> pocketcloud.agent.v1.CertInstall
+	46,  // 40: pocketcloud.agent.v1.Command.cert_remove:type_name -> pocketcloud.agent.v1.CertRemove
+	47,  // 41: pocketcloud.agent.v1.Command.acme_challenge_present:type_name -> pocketcloud.agent.v1.AcmeChallengePresent
+	48,  // 42: pocketcloud.agent.v1.Command.acme_challenge_cleanup:type_name -> pocketcloud.agent.v1.AcmeChallengeCleanup
+	50,  // 43: pocketcloud.agent.v1.Command.backup_init:type_name -> pocketcloud.agent.v1.BackupInit
+	51,  // 44: pocketcloud.agent.v1.Command.backup_run:type_name -> pocketcloud.agent.v1.BackupRun
+	53,  // 45: pocketcloud.agent.v1.Command.backup_restore:type_name -> pocketcloud.agent.v1.BackupRestore
+	56,  // 46: pocketcloud.agent.v1.Command.backup_snapshots:type_name -> pocketcloud.agent.v1.BackupSnapshots
+	57,  // 47: pocketcloud.agent.v1.Command.backup_browse:type_name -> pocketcloud.agent.v1.BackupBrowse
+	58,  // 48: pocketcloud.agent.v1.Command.backup_check:type_name -> pocketcloud.agent.v1.BackupCheck
+	59,  // 49: pocketcloud.agent.v1.Command.backup_unlock:type_name -> pocketcloud.agent.v1.BackupUnlock
+	60,  // 50: pocketcloud.agent.v1.Command.backup_forget:type_name -> pocketcloud.agent.v1.BackupForget
+	61,  // 51: pocketcloud.agent.v1.Command.agent_update:type_name -> pocketcloud.agent.v1.AgentUpdate
+	62,  // 52: pocketcloud.agent.v1.Command.agent_restart:type_name -> pocketcloud.agent.v1.AgentRestart
+	63,  // 53: pocketcloud.agent.v1.Command.agent_rotate_certificate:type_name -> pocketcloud.agent.v1.AgentRotateCertificate
+	64,  // 54: pocketcloud.agent.v1.Command.agent_diagnostics:type_name -> pocketcloud.agent.v1.AgentDiagnostics
+	65,  // 55: pocketcloud.agent.v1.Command.agent_set_log_level:type_name -> pocketcloud.agent.v1.AgentSetLogLevel
+	66,  // 56: pocketcloud.agent.v1.Command.dns_rewrite:type_name -> pocketcloud.agent.v1.DnsRewrite
+	6,   // 57: pocketcloud.agent.v1.ImagePull.auth:type_name -> pocketcloud.agent.v1.RegistryAuth
+	68,  // 58: pocketcloud.agent.v1.StackDeploy.secrets:type_name -> pocketcloud.agent.v1.StackDeploy.SecretsEntry
+	6,   // 59: pocketcloud.agent.v1.StackDeploy.registries:type_name -> pocketcloud.agent.v1.RegistryAuth
+	38,  // 60: pocketcloud.agent.v1.StackDeploy.db_networks:type_name -> pocketcloud.agent.v1.DbNetworkAttach
+	69,  // 61: pocketcloud.agent.v1.StackPull.secrets:type_name -> pocketcloud.agent.v1.StackPull.SecretsEntry
+	6,   // 62: pocketcloud.agent.v1.StackPull.registries:type_name -> pocketcloud.agent.v1.RegistryAuth
+	18,  // 63: pocketcloud.agent.v1.ExecStart.size:type_name -> pocketcloud.agent.v1.TerminalSizeHint
+	21,  // 64: pocketcloud.agent.v1.SiteDeploy.php:type_name -> pocketcloud.agent.v1.SitePhpDeploy
+	70,  // 65: pocketcloud.agent.v1.SitePhpDeploy.env:type_name -> pocketcloud.agent.v1.SitePhpDeploy.EnvEntry
+	71,  // 66: pocketcloud.agent.v1.SitePhpDeploy.secrets:type_name -> pocketcloud.agent.v1.SitePhpDeploy.SecretsEntry
+	24,  // 67: pocketcloud.agent.v1.SitePhpDeploy.apply:type_name -> pocketcloud.agent.v1.SitePhpApply
+	72,  // 68: pocketcloud.agent.v1.SitePhpDeploy.files:type_name -> pocketcloud.agent.v1.SitePhpDeploy.FilesEntry
+	24,  // 69: pocketcloud.agent.v1.SiteRollback.apply:type_name -> pocketcloud.agent.v1.SitePhpApply
+	73,  // 70: pocketcloud.agent.v1.SitePhpApply.env:type_name -> pocketcloud.agent.v1.SitePhpApply.EnvEntry
+	74,  // 71: pocketcloud.agent.v1.SitePhpApply.secrets:type_name -> pocketcloud.agent.v1.SitePhpApply.SecretsEntry
+	75,  // 72: pocketcloud.agent.v1.DbServerCreate.tuning:type_name -> pocketcloud.agent.v1.DbServerCreate.TuningEntry
+	32,  // 73: pocketcloud.agent.v1.DbDatabaseCreate.connection:type_name -> pocketcloud.agent.v1.DbConnection
+	32,  // 74: pocketcloud.agent.v1.DbDatabaseDrop.connection:type_name -> pocketcloud.agent.v1.DbConnection
+	32,  // 75: pocketcloud.agent.v1.DbDatabaseRotate.connection:type_name -> pocketcloud.agent.v1.DbConnection
+	32,  // 76: pocketcloud.agent.v1.DbDatabaseClone.connection:type_name -> pocketcloud.agent.v1.DbConnection
+	32,  // 77: pocketcloud.agent.v1.DbDatabaseExport.connection:type_name -> pocketcloud.agent.v1.DbConnection
+	32,  // 78: pocketcloud.agent.v1.DbStats.connection:type_name -> pocketcloud.agent.v1.DbConnection
+	32,  // 79: pocketcloud.agent.v1.DbAdminerStart.connection:type_name -> pocketcloud.agent.v1.DbConnection
+	32,  // 80: pocketcloud.agent.v1.DbServerMove.source:type_name -> pocketcloud.agent.v1.DbConnection
+	32,  // 81: pocketcloud.agent.v1.DbServerMove.target:type_name -> pocketcloud.agent.v1.DbConnection
+	43,  // 82: pocketcloud.agent.v1.DbServerMove.databases:type_name -> pocketcloud.agent.v1.DbMoveItem
+	76,  // 83: pocketcloud.agent.v1.EdgeApply.secrets:type_name -> pocketcloud.agent.v1.EdgeApply.SecretsEntry
+	77,  // 84: pocketcloud.agent.v1.BackupRepository.env:type_name -> pocketcloud.agent.v1.BackupRepository.EnvEntry
+	78,  // 85: pocketcloud.agent.v1.BackupRepository.options:type_name -> pocketcloud.agent.v1.BackupRepository.OptionsEntry
+	49,  // 86: pocketcloud.agent.v1.BackupInit.repository:type_name -> pocketcloud.agent.v1.BackupRepository
+	49,  // 87: pocketcloud.agent.v1.BackupRun.repository:type_name -> pocketcloud.agent.v1.BackupRepository
+	79,  // 88: pocketcloud.agent.v1.BackupRun.env:type_name -> pocketcloud.agent.v1.BackupRun.EnvEntry
+	52,  // 89: pocketcloud.agent.v1.BackupRun.retention:type_name -> pocketcloud.agent.v1.BackupRetention
+	49,  // 90: pocketcloud.agent.v1.BackupRestore.repository:type_name -> pocketcloud.agent.v1.BackupRepository
+	54,  // 91: pocketcloud.agent.v1.BackupRestore.parts:type_name -> pocketcloud.agent.v1.BackupRestorePart
+	55,  // 92: pocketcloud.agent.v1.BackupRestore.download:type_name -> pocketcloud.agent.v1.BackupDownload
+	49,  // 93: pocketcloud.agent.v1.BackupSnapshots.repository:type_name -> pocketcloud.agent.v1.BackupRepository
+	49,  // 94: pocketcloud.agent.v1.BackupBrowse.repository:type_name -> pocketcloud.agent.v1.BackupRepository
+	49,  // 95: pocketcloud.agent.v1.BackupCheck.repository:type_name -> pocketcloud.agent.v1.BackupRepository
+	49,  // 96: pocketcloud.agent.v1.BackupUnlock.repository:type_name -> pocketcloud.agent.v1.BackupRepository
+	49,  // 97: pocketcloud.agent.v1.BackupForget.repository:type_name -> pocketcloud.agent.v1.BackupRepository
+	0,   // 98: pocketcloud.agent.v1.DnsRewrite.op:type_name -> pocketcloud.agent.v1.DnsRewriteOp
+	67,  // 99: pocketcloud.agent.v1.DnsRewrite.records:type_name -> pocketcloud.agent.v1.DnsRewriteRecord
+	100, // [100:100] is the sub-list for method output_type
+	100, // [100:100] is the sub-list for method input_type
+	100, // [100:100] is the sub-list for extension type_name
+	100, // [100:100] is the sub-list for extension extendee
+	0,   // [0:100] is the sub-list for field type_name
 }
 
 func init() { file_pocketcloud_agent_v1_commands_proto_init() }
@@ -6627,7 +6831,7 @@ func file_pocketcloud_agent_v1_commands_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_pocketcloud_agent_v1_commands_proto_rawDesc), len(file_pocketcloud_agent_v1_commands_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   77,
+			NumMessages:   79,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

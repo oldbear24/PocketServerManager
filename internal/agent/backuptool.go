@@ -52,6 +52,18 @@ import (
 //	relay  what restic runs for a dump: it reads the frames from the backup
 //	       tool's --socket SOCKET and writes the dump to its standard
 //	       output, and ends with the dump's exit code.
+//	snapshots
+//	       list the snapshots, the newest first; with --tag, those that have
+//	       every tag of one --tag (#30).
+//	ls     say what --source PATH of --snapshot ID is and, for a directory,
+//	       what it holds.
+//	restore
+//	       restore what --spec JSON says (see restoreSpec): directories or
+//	       files of a snapshot, each into a directory the job mounts. A
+//	       destination that holds files is refused unless the spec allows
+//	       overwriting; a dry run only says what would change.
+//	dump   write --source PATH of --snapshot ID to the file --out, a
+//	       directory as a tar archive, up to --limit bytes.
 //
 // Every op takes restic's options as -o key=value, and --cache DIR for
 // restic's cache; without it restic keeps none.
@@ -148,7 +160,7 @@ func (o *options) Set(value string) error {
 // which brings a dump.
 func BackupTool(ctx context.Context, args []string, env map[string]string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("name an op: init, backup or relay")
+		return errors.New("name an op: init, backup, relay, snapshots, ls, restore or dump")
 	}
 	op := args[0]
 	flags := flag.NewFlagSet("backup-tool "+op, flag.ContinueOnError)
@@ -166,6 +178,11 @@ func BackupTool(ctx context.Context, args []string, env map[string]string, stdin
 	stdinName := flags.String("stdin-name", "", "the file name of the dump that comes in on standard input")
 	relay := flags.String("relay", "", "the socket the dump's relay reads from")
 	socket := flags.String("socket", "", "the backup tool's socket, for the relay")
+	snapshot := flags.String("snapshot", "", "the snapshot to list, restore or dump")
+	source := flags.String("source", "", "the path of the snapshot to list or dump")
+	spec := flags.String("spec", "", "what a restore restores, as JSON")
+	out := flags.String("out", "", "the file a dump writes")
+	limit := flags.Int64("limit", 0, "how many bytes a dump may write")
 	keep := make([]*int, len(keepOptions))
 	for i, name := range keepOptions {
 		keep[i] = flags.Int(name, 0, "restic's --"+name)
@@ -198,6 +215,40 @@ func BackupTool(ctx context.Context, args []string, env map[string]string, stdin
 			return err
 		}
 		return json.NewEncoder(stdout).Encode(result)
+	case "snapshots":
+		result, err := r.snapshots(ctx, tags)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(result)
+	case "ls":
+		result, err := r.list(ctx, *snapshot, *source)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(result)
+	case "restore":
+		var restore restoreSpec
+		if err := json.Unmarshal([]byte(*spec), &restore); err != nil {
+			return fmt.Errorf("what to restore cannot be read: %w", err)
+		}
+		result, err := r.restore(ctx, restore)
+		// what was restored before a part failed is said too
+		if result != nil {
+			if encodeErr := json.NewEncoder(stdout).Encode(result); encodeErr != nil && err == nil {
+				err = encodeErr
+			}
+		}
+		return err
+	case "dump":
+		if *out == "" || *limit <= 0 {
+			return errors.New("a dump needs the file it writes, --out, and its limit, --limit")
+		}
+		result, err := r.dump(ctx, *snapshot, *source, *out, *limit)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(result)
 	case "backup":
 		run, err := backupRunOf(*host, tags, paths, *stdinName, *relay, keep)
 		if err != nil {
@@ -215,7 +266,7 @@ func BackupTool(ctx context.Context, args []string, env map[string]string, stdin
 		}
 		return err
 	}
-	return fmt.Errorf("unknown op %q: use init, backup or relay", op)
+	return fmt.Errorf("unknown op %q: use init, backup, relay, snapshots, ls, restore or dump", op)
 }
 
 // withoutRestic is the storage's credentials: env without restic's own
@@ -251,6 +302,17 @@ type restic struct {
 // run runs restic and returns what it printed to stdout and its exit code. An
 // error is one restic did not get to: a code of its own is not one.
 func (r restic) run(ctx context.Context, args ...string) ([]byte, int, string, error) {
+	var stdout bytes.Buffer
+	code, said, err := r.stream(ctx, &stdout, nil, args...)
+	if err != nil {
+		return nil, code, said, err
+	}
+	return stdout.Bytes(), code, said, nil
+}
+
+// stream runs restic like run, with what it prints to stdout going to
+// stdout as it comes, and env on top of the job's.
+func (r restic) stream(ctx context.Context, stdout io.Writer, env []string, args ...string) (int, string, error) {
 	full := []string{"--no-cache"}
 	if r.cache != "" {
 		// what restic has not used for 30 days goes, as a removed target's
@@ -274,9 +336,10 @@ func (r restic) run(ctx context.Context, args ...string) ([]byte, int, string, e
 	for _, name := range names {
 		command.Env = append(command.Env, name+"="+r.env[name])
 	}
-	var stdout, stderr bytes.Buffer
+	command.Env = append(command.Env, env...)
+	var stderr bytes.Buffer
 	log := &readableWriter{w: r.log}
-	command.Stdout = &stdout
+	command.Stdout = stdout
 	command.Stderr = io.MultiWriter(&stderr, log)
 	err := command.Run()
 	log.Flush()
@@ -287,12 +350,12 @@ func (r restic) run(ctx context.Context, args ...string) ([]byte, int, string, e
 			// which restic holds the lock, and where
 			said = backup.Redact(line, r.secrets...)
 		}
-		return stdout.Bytes(), exit.ExitCode(), said, nil
+		return exit.ExitCode(), said, nil
 	}
 	if err != nil {
-		return nil, -1, "", err
+		return -1, "", err
 	}
-	return stdout.Bytes(), 0, "", nil
+	return 0, "", nil
 }
 
 // lockLine is the line of restic's error output that says who holds the lock

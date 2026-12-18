@@ -38,7 +38,9 @@ const (
 	// BackupJobs are what is backed up, when and how long it is kept (#29)
 	BackupJobs = "backup_jobs"
 	// BackupRuns are the runs of a job, one per target (#29)
-	BackupRuns     = "backup_runs"
+	BackupRuns = "backup_runs"
+	// BackupRestores are restores, dry runs and downloads of snapshots (#30)
+	BackupRestores = "backup_restores"
 	DNSRecords     = "dns_records"
 	ACMEAccounts   = "acme_accounts"
 	Sites          = "sites"
@@ -118,6 +120,28 @@ const (
 	// its job no longer backs up to its target (the target left the job, or
 	// the job's label went), or whose command is gone: no failure of the job.
 	RunCancelled = "cancelled"
+)
+
+// Where a restore puts what it restores (#30).
+const (
+	// RestoreOriginal is where the snapshot's directories were backed up
+	// from: the volumes and directories of the job's server.
+	RestoreOriginal = "original"
+	// RestorePath is a directory of any server.
+	RestorePath = "path"
+	// RestoreVolume is a Docker volume of any server.
+	RestoreVolume = "volume"
+	// RestoreDownload is a file the panel keeps for a while, to download.
+	RestoreDownload = "download"
+)
+
+// States of a restore (#30): those of a backup run but skipped.
+const (
+	RestoreQueued    = RunQueued
+	RestoreRunning   = RunRunning
+	RestoreSucceeded = RunSucceeded
+	RestoreFailed    = RunFailed
+	RestoreCancelled = RunCancelled
 )
 
 // Reserved names of collections that land with later features. They are listed

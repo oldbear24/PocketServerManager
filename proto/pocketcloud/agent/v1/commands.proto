@@ -849,20 +849,62 @@ message BackupRetention {
   int32 yearly = 6;
 }
 
-// BackupRestore restores a snapshot in a job container.
+// BackupRestore restores directories of a snapshot in a job container, which
+// mounts only where they go (#30), or sends one of them to the panel as a
+// download. The containers that use a destination are stopped while it is
+// restored, and started again afterwards.
 message BackupRestore {
   // repository is the source repository.
   BackupRepository repository = 1;
   // snapshot_id is the snapshot to restore.
   string snapshot_id = 2;
-  // target_volume is the destination volume, if any.
+  // target_volume is not used: parts say where each directory goes.
   string target_volume = 3;
-  // target_path is the destination host path, if any.
+  // target_path is not used: parts say where each directory goes.
   string target_path = 4;
-  // include limits the restore to these paths.
+  // include is not used: each part says what of its directory it restores.
   repeated string include = 5;
-  // dry_run lists what would be restored without changing anything.
+  // dry_run says what would be restored, overwritten and removed, and which
+  // containers would stop, without changing anything.
   bool dry_run = 6;
+  // parts are what is restored, and where.
+  repeated BackupRestorePart parts = 7;
+  // overwrite allows destinations that hold files already; without it a
+  // restore refuses them, and restores nothing.
+  bool overwrite = 8;
+  // delete removes from a destination what the snapshot does not hold,
+  // within what is restored, so that it is as the snapshot was.
+  bool delete = 9;
+  // download, when set, sends a file or a directory of the snapshot to the
+  // panel instead of restoring anything; parts are then empty.
+  BackupDownload download = 10;
+  // restore_id is the panel's record of the restore.
+  string restore_id = 11;
+}
+
+// BackupRestorePart is a directory of a snapshot, or a file, and where it is
+// restored: a Docker volume, made when it is missing, or a directory of the
+// server, at its top.
+message BackupRestorePart {
+  // source is a directory of the snapshot, such as /volumes/<name>, or a
+  // file, such as a database dump.
+  string source = 1;
+  // include limits the restore to these files and directories of source,
+  // relative to it, such as /config.json; none restores all of it.
+  repeated string include = 2;
+  // volume is the destination volume.
+  string volume = 3;
+  // path is the destination directory of the server.
+  string path = 4;
+}
+
+// BackupDownload is a file or a directory of a snapshot that the agent
+// uploads to the panel: a file as it is, a directory as a tar archive.
+message BackupDownload {
+  // source is the file or directory of the snapshot.
+  string source = 1;
+  // file_name is the name of the download.
+  string file_name = 2;
 }
 
 // BackupSnapshots lists the snapshots of a repository.

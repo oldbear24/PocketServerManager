@@ -130,6 +130,9 @@ type Job struct {
 type JobResult struct {
 	Code           int
 	Stdout, Stderr string
+	// Files are what the job left in its container, by path, which the
+	// archive endpoint reads until the container is removed.
+	Files map[string][]byte
 }
 
 func newEngine() *Engine {
@@ -493,9 +496,43 @@ func (e *Engine) listContainers(w http.ResponseWriter) {
 			"Status": "Up 1 minute",
 			"Labels": container.Labels,
 			"Ports":  []map[string]any{{"PrivatePort": 80, "PublicPort": 8080, "Type": "tcp", "IP": "0.0.0.0"}},
+			"Mounts": e.mountPoints(container),
 		})
 	}
 	writeJSON(w, list)
+}
+
+// mountPoints lists a container's mounts as the Engine does, from its
+// HostConfig's Mounts and Binds. It is called with the engine locked.
+func (e *Engine) mountPoints(c *Container) []map[string]any {
+	points := []map[string]any{}
+	mounts, _ := c.Host["Mounts"].([]any)
+	for _, raw := range mounts {
+		mount, _ := raw.(map[string]any)
+		kind, _ := mount["Type"].(string)
+		source, _ := mount["Source"].(string)
+		target, _ := mount["Target"].(string)
+		readOnly, _ := mount["ReadOnly"].(bool)
+		point := map[string]any{"Type": kind, "Source": source, "Destination": target, "RW": !readOnly}
+		if kind == "volume" {
+			point["Name"], point["Source"] = source, volumeDir(e.VolumeRoot, source)
+		}
+		points = append(points, point)
+	}
+	binds, _ := c.Host["Binds"].([]any)
+	for _, raw := range binds {
+		bind, _ := raw.(string)
+		parts := strings.Split(bind, ":")
+		if len(parts) < 2 {
+			continue
+		}
+		point := map[string]any{"Type": "bind", "Source": parts[0], "Destination": parts[1], "RW": len(parts) < 3 || !strings.Contains(parts[2], "ro")}
+		if !strings.HasPrefix(parts[0], "/") {
+			point["Type"], point["Name"], point["Source"] = "volume", parts[0], volumeDir(e.VolumeRoot, parts[0])
+		}
+		points = append(points, point)
+	}
+	return points
 }
 
 func (e *Engine) createContainer(w http.ResponseWriter, r *http.Request) {
@@ -527,6 +564,15 @@ func (e *Engine) createContainer(w http.ResponseWriter, r *http.Request) {
 
 	host, _ := body["HostConfig"].(map[string]any)
 	omitEmptyMountFields(host)
+	// a volume a container mounts is made when it is missing, as the Engine
+	// makes it
+	mounts, _ := host["Mounts"].([]any)
+	for _, raw := range mounts {
+		mount, _ := raw.(map[string]any)
+		if source, _ := mount["Source"].(string); mount["Type"] == "volume" && source != "" && e.volumes[source] == nil {
+			e.volumes[source] = map[string]string{}
+		}
+	}
 	if name == "" {
 		name = "generated-" + id[:6]
 	}
@@ -595,6 +641,9 @@ func (e *Engine) containerRoute(w http.ResponseWriter, r *http.Request, rest str
 
 	case action == "archive" && r.Method == http.MethodPut:
 		e.receiveArchive(w, r, container)
+
+	case action == "archive" && r.Method == http.MethodGet:
+		sendFile(w, r.URL.Query().Get("path"), container)
 
 	case action == "attach" && r.Method == http.MethodPost:
 		stdin, once := container.stdinW, container.stdinOnce
@@ -1009,6 +1058,12 @@ func (e *Engine) runJob(c *Container, job Job) {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	for file, content := range result.Files {
+		if c.files == nil {
+			c.files = map[string][]byte{}
+		}
+		c.files[file] = content
+	}
 	c.exitCode = result.Code
 	if c.Status == "running" {
 		c.Status = "exited"

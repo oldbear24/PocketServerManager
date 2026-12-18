@@ -289,6 +289,17 @@ func (a *Agent) uploadArtifactFile(ctx context.Context, commandID, kind, name, p
 		return "", 0, err
 	}
 
+	return a.uploadArtifactStream(ctx, commandID, kind, name, file, info.Size())
+}
+
+// uploadArtifactStream streams a file of size bytes to the panel as it reads
+// it, such as one it reads out of a job container.
+func (a *Agent) uploadArtifactStream(ctx context.Context, commandID, kind, name string, file io.Reader, size int64) (string, uint64, error) {
+	client := a.client.Load()
+	if client == nil {
+		return "", 0, errors.New("not connected")
+	}
+
 	stream, err := (*client).UploadArtifact(ctx)
 	if err != nil {
 		return "", 0, err
@@ -298,7 +309,7 @@ func (a *Agent) uploadArtifactFile(ctx context.Context, commandID, kind, name, p
 		CommandId: commandID,
 		Kind:      kind,
 		FileName:  name,
-		SizeBytes: uint64(info.Size()), //nolint:gosec // a file size
+		SizeBytes: uint64(max(size, 0)), //nolint:gosec // a file size
 	}}})
 	if err != nil {
 		return "", 0, err

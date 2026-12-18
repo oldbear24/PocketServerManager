@@ -106,6 +106,35 @@ func (c *Client) CopyFileFrom(ctx context.Context, container, dir, name string, 
 	return nil
 }
 
+// ReadFile streams one file out of a container, which may have exited,
+// through the archive endpoint, and says its size. The caller closes it.
+func (c *Client) ReadFile(ctx context.Context, container, file string) (io.ReadCloser, int64, error) {
+	res, err := c.request(ctx, http.MethodGet, "/containers/"+container+"/archive", url.Values{"path": {file}}, nil, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	archive := tar.NewReader(res.Body)
+	header, err := archive.Next()
+	if err != nil {
+		res.Body.Close()
+		return nil, 0, fmt.Errorf("the archive of %s cannot be read: %w", file, err)
+	}
+	if header.Typeflag != tar.TypeReg {
+		res.Body.Close()
+		return nil, 0, fmt.Errorf("%s is not a file", file)
+	}
+	return &archiveFile{Reader: archive, body: res.Body}, header.Size, nil
+}
+
+// archiveFile is the file at the head of an archive, which closes the
+// response it comes in.
+type archiveFile struct {
+	*tar.Reader
+	body io.Closer
+}
+
+func (a *archiveFile) Close() error { return a.body.Close() }
+
 // ExecResult is what a process without a terminal did.
 type ExecResult struct {
 	ExitCode int

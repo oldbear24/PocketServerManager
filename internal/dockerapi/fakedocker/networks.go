@@ -218,6 +218,22 @@ func (e *Engine) receiveArchive(w http.ResponseWriter, r *http.Request, containe
 	w.WriteHeader(http.StatusOK)
 }
 
+// sendFile answers a read of a file of a container through the archive
+// endpoint, as a tar archive that holds it. It is called with the engine
+// locked.
+func sendFile(w http.ResponseWriter, file string, container *Container) {
+	content, ok := container.files[file]
+	if !ok {
+		writeError(w, http.StatusNotFound, "Could not find the file "+file+" in container "+container.Name)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-tar")
+	archive := tar.NewWriter(w)
+	_ = archive.WriteHeader(&tar.Header{Name: path.Base(file), Mode: 0o644, Size: int64(len(content)), Typeflag: tar.TypeReg})
+	_, _ = archive.Write(content)
+	_ = archive.Close()
+}
+
 // File returns a file that was copied into a container, or nil.
 func (e *Engine) File(name, file string) []byte {
 	e.mu.Lock()

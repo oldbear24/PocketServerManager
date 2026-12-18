@@ -1,4 +1,4 @@
-import { Pencil, Trash2 } from "lucide-react";
+import { History, Pencil, Trash2 } from "lucide-react";
 import type { RecordModel } from "pocketbase";
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -312,6 +312,7 @@ export function JobsCard({
   isAdmin,
   onAdd,
   onEdit,
+  onSnapshots,
 }: {
   jobs: BackupJob[];
   runs: BackupRun[];
@@ -325,6 +326,8 @@ export function JobsCard({
   isAdmin: boolean;
   onAdd: () => void;
   onEdit: (job: BackupJob) => void;
+  /** shows a job's snapshots, to restore them */
+  onSnapshots?: (job: BackupJob) => void;
 }) {
   const { t } = useTranslation();
   const toast = useToast();
@@ -499,6 +502,16 @@ export function JobsCard({
                         >
                           {starting.has(job.id) ? t("backups.job.starting") : t("backups.job.run")}
                         </Button>
+                      )}
+                      {canRun && onSnapshots && names.length > 0 && (
+                        <IconButton
+                          bare
+                          aria-label={t("backups.restore.snapshotsName", { name: job.name })}
+                          title={t("backups.restore.snapshotsName", { name: job.name })}
+                          onClick={() => onSnapshots(job)}
+                        >
+                          <History size={15} aria-hidden="true" />
+                        </IconButton>
                       )}
                       {isAdmin && !job.label_removed && (
                         <IconButton
