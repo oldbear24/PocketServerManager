@@ -1,6 +1,6 @@
 # Data model
 
-PocketBase collections, created by Go migrations in [`migrations/`](../migrations/). The collections of M0 to M2 exist and are described as implemented; the others are reserved and land with their features. `internal/schema` lists the names, the encrypted fields and what the audit covers, and this document is updated together with the migrations.
+PocketBase collections, created by Go migrations in [`migrations/`](../migrations/). The collections of M0 to M3 and `backup_targets` exist and are described as implemented; the others (`api_tokens`, `alert_rules`, `notification_channels`, `backup_jobs`, `backup_runs`, `backup_checks`) are reserved and land with their features. `internal/schema` lists the names, the encrypted fields and what the audit covers, and this document is updated together with the migrations.
 
 Conventions:
 

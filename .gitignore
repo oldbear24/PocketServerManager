@@ -8,6 +8,7 @@ node_modules/
 web/dist/*
 !web/dist/.gitkeep
 .task/
+*.tsbuildinfo
 
 # local panel data; a master key must never be committed
 /dev-data/
