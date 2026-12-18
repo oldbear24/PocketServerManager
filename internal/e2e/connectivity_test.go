@@ -682,7 +682,26 @@ func TestSelfChecksAreReportedAsTransitions(t *testing.T) {
 		}
 	}
 
-	// heartbeats do not repeat an unchanged failure
+	// heartbeats do not repeat an unchanged failure. The heartbeat that
+	// reports the failures logs one event for each failed check after it
+	// saved the host: count once each of them is in
+	h.waitFor("an event for each failed self-check", func() bool {
+		var reported []struct {
+			OK      bool `json:"ok"`
+			Skipped bool `json:"skipped"`
+		}
+		if err := h.host(host.Id).UnmarshalJSONField("self_checks", &reported); err != nil {
+			return false
+		}
+		failed := 0
+		for _, check := range reported {
+			if !check.OK && !check.Skipped {
+				failed++
+			}
+		}
+		logged, err := h.app.CountRecords(schema.Events, dbx.HashExp{"host": host.Id, "kind": "agent.self_check_failed"})
+		return err == nil && failed > 0 && int(logged) >= failed
+	})
 	first, _ := h.app.FindRecordsByFilter(schema.Events, "kind='agent.self_check_failed' && host={:h}", "", 0, 0, dbx.Params{"h": host.Id})
 	time.Sleep(400 * time.Millisecond)
 	second, _ := h.app.FindRecordsByFilter(schema.Events, "kind='agent.self_check_failed' && host={:h}", "", 0, 0, dbx.Params{"h": host.Id})

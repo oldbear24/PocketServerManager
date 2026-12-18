@@ -32,7 +32,8 @@ func checkFieldTypes(t *testing.T, collection *core.Collection, want map[string]
 		return
 	}
 	for _, field := range collection.Fields {
-		if _, ok := want[field.GetName()]; !ok && !slices.Contains([]string{"id", "created", "updated"}, field.GetName()) {
+		if _, ok := want[field.GetName()]; !ok && !slices.Contains([]string{"id", "created", "updated"}, field.GetName()) &&
+			!slices.Contains(laterFields[collection.Name], field.GetName()) {
 			t.Errorf("%s has a field %s no part expects", collection.Name, field.GetName())
 		}
 	}
@@ -124,10 +125,16 @@ func checkChecksSchema(t *testing.T, app core.App) {
 	if textField(t, checks, "retry_of").Pattern != "^[a-z0-9]*$" {
 		t.Error("retry_of takes more than an id")
 	}
+	// one check per target and slot; #53's migration makes it one per kind,
+	// target, job and slot, as a target's restore tests share its slots
+	slot := "UNIQUE INDEX idx_backup_checks_slot ON backup_checks (target, scheduled_at) WHERE scheduled_at != ''"
+	if checks.Fields.GetByName("job") != nil {
+		slot = "UNIQUE INDEX idx_backup_checks_slot ON backup_checks (kind, target, job, scheduled_at) WHERE scheduled_at != ''"
+	}
 	checkIndexes(t, app, schema.BackupChecks,
 		"INDEX idx_backup_checks_target ON backup_checks (target, created)",
 		"INDEX idx_backup_checks_command ON backup_checks (command)",
-		"UNIQUE INDEX idx_backup_checks_slot ON backup_checks (target, scheduled_at) WHERE scheduled_at != ''",
+		slot,
 		"UNIQUE INDEX idx_backup_checks_retry_of ON backup_checks (retry_of) WHERE retry_of != ''",
 		"INDEX idx_backup_checks_retry_at ON backup_checks (status, retry_at)",
 	)
@@ -275,6 +282,9 @@ func checkSettingsDefaults(t *testing.T, app core.App) {
 // checks' settings, with their defaults; each index keeps one check per slot
 // and one retry per failed run or check.
 func TestTheChecksMigrationAppliesToAFreshDatabase(t *testing.T) {
+	// it migrates an app of its own from the start, the slowest work of
+	// the package under the race detector: beside the other such tests
+	t.Parallel()
 	app := bootMigrationPanel(t)
 	if err := app.RunAllMigrations(); err != nil {
 		t.Fatalf("the migrations of a fresh install fail: %v", err)
@@ -362,6 +372,9 @@ func trySave(app core.App, name string, fields map[string]any) (*core.Record, er
 // removes the collection and the fields, and keeps the rest; it applies
 // again after that.
 func TestTheChecksMigrationAppliesOverRestores(t *testing.T) {
+	// it migrates an app of its own from the start, the slowest work of
+	// the package under the race detector: beside the other such tests
+	t.Parallel()
 	app := bootMigrationPanel(t)
 	if _, err := core.NewMigrationsRunner(app, migrationsBefore(t, checksMigration)).Up(); err != nil {
 		t.Fatalf("the migrations through 1770000000 fail: %v", err)
