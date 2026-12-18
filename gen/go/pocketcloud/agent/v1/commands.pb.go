@@ -4939,7 +4939,7 @@ type BackupRun struct {
 	// extra_tags are tags of the snapshot besides tags (#53): db:<name>,
 	// dbserver:<server> or site:<name>, which may change for a job, as a move
 	// renames the server. With any of them the retention selects the job's
-	// snapshots by tags alone, as one group (`forget --group-by ''`). An agent
+	// snapshots by tags alone, as one group (`forget` with an empty `--group-by`). An agent
 	// without the backup.database capability does not know them.
 	ExtraTags []string `protobuf:"bytes,14,rep,name=extra_tags,json=extraTags,proto3" json:"extra_tags,omitempty"`
 	// site_dir is a directory of the pocketcloud-sites volume (#53),
