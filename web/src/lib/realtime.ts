@@ -1,5 +1,5 @@
 import type { RecordModel } from "pocketbase";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { pb } from "./pb";
 
@@ -14,6 +14,19 @@ export type ListOptions = {
   fields?: string;
   /** Set to false to wait, for example until a selection has been made. */
   enabled?: boolean;
+  /** Counts no total. PocketBase otherwise runs a COUNT of every record the
+   * filter matches with each read, which a long list, as the commands that
+   * are never pruned, pays for a page of five. The total is then the number
+   * of records loaded. */
+  skipTotal?: boolean;
+  /** Keeps the list in place: realtime sends only the records the filter
+   * matches, an update of a record shown replaces it, an update of a record
+   * not shown is ignored but for the page being read, and only a create or a
+   * delete loads the list again. Without it any event of a filtered list reloads it, as a
+   * command's progress would the queue. Only for a filter and a sort on
+   * fields that never change, as a command's type and creation: an update
+   * cannot then move a record into the list, out of it or within it. */
+  inPlace?: boolean;
 };
 
 export type ListState<T> = {
@@ -26,31 +39,59 @@ export type ListState<T> = {
 
 /**
  * Loads a list and keeps it live over PocketBase realtime. An update of a known
- * record is applied in place; anything that may change the list itself reloads it.
+ * record is applied in place, and to the page being read, which may be older;
+ * anything that may change the list itself reloads it, and so does each
+ * reconnect of the realtime connection.
  */
 export function useLiveList<T extends RecordModel>(
   collection: string,
   options: ListOptions = {},
 ): ListState<T> {
-  const { filter, sort, perPage = 200, expand, fields, enabled = true } = options;
+  const {
+    filter,
+    sort,
+    perPage = 200,
+    expand,
+    fields,
+    enabled = true,
+    skipTotal,
+    inPlace = false,
+  } = options;
 
   const [items, setItems] = useState<T[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState<unknown>(null);
+  // A list that waited loads once it is enabled: from that render on it is
+  // loading, not empty. A list that waits loads nothing.
+  const [wasEnabled, setWasEnabled] = useState(enabled);
+  if (enabled !== wasEnabled) {
+    setWasEnabled(enabled);
+    setLoading(enabled);
+  }
 
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const generation = useRef(0);
+  // The updates that arrive while the newest page is read, the newest of each
+  // record. The page may have been read before them, and as no later event
+  // need come for a record, as for a command that has finished, each takes
+  // the place of its record's copy on the page unless that copy is newer, as
+  // useLiveRecords does.
+  const arrived = useRef<Map<string, T> | null>(null);
 
   const load = useCallback(async () => {
     const current = ++generation.current;
+    // a read sent after an update has it: only what arrives from now on
+    const updates = new Map<string, T>();
+    arrived.current = updates;
     try {
       const list = await pb
         .collection(collection)
-        .getList<T>(1, perPage, { filter, sort, expand, fields });
+        .getList<T>(1, perPage, { filter, sort, expand, fields, skipTotal });
       if (current === generation.current) {
-        setItems(list.items);
-        setTotal(list.totalItems);
+        setItems(list.items.map((item) => newer(item, updates.get(item.id))));
+        // without a count PocketBase sends -1
+        setTotal(skipTotal ? list.items.length : list.totalItems);
         setError(null);
       }
     } catch (err) {
@@ -59,10 +100,11 @@ export function useLiveList<T extends RecordModel>(
       }
     } finally {
       if (current === generation.current) {
+        arrived.current = null;
         setLoading(false);
       }
     }
-  }, [collection, filter, sort, perPage, expand, fields]);
+  }, [collection, filter, sort, perPage, expand, fields, skipTotal]);
 
   useEffect(() => {
     if (!enabled) {
@@ -79,13 +121,34 @@ export function useLiveList<T extends RecordModel>(
     };
 
     let unsubscribe: (() => Promise<void>) | undefined;
+    let stopConnect: (() => Promise<void>) | undefined;
     let cancelled = false;
+    // once the subscription is in place, a connect is a reconnect
+    let subscribed = false;
     const pendingLoads = generation;
 
     pb.collection(collection)
       .subscribe<T>(
         "*",
         ({ action, record }) => {
+          // a list that applies an update in place keeps it for the page
+          // being read; any other reads again after it
+          if (action === "update" && (inPlace || (!filter && !expand))) {
+            arrived.current?.set(record.id, record);
+          }
+          if (inPlace) {
+            if (action !== "update") {
+              schedule();
+              return;
+            }
+            // a record not shown stays out: its update cannot move it in
+            setItems((current) =>
+              current.some((item) => item.id === record.id)
+                ? current.map((item) => (item.id === record.id ? record : item))
+                : current,
+            );
+            return;
+          }
           if (action !== "update" || filter || expand) {
             schedule();
             return;
@@ -98,28 +161,74 @@ export function useLiveList<T extends RecordModel>(
             return current.map((item) => (item.id === record.id ? record : item));
           });
         },
-        fields ? { fields } : undefined,
+        // a list in place hears only of its own records, each as it shows them
+        subscribeOptions(inPlace ? { filter, fields, expand } : { fields }),
       )
       .then((stop) => {
         if (cancelled) {
           void stop();
         } else {
           unsubscribe = stop;
+          subscribed = true;
         }
       })
       .catch((err: unknown) => setError(err));
 
+    // PocketBase's client reconnects by itself, with a new client id: the
+    // events between are lost, so the list is read again, as useLiveRecords
+    // does. The connect that makes the subscription comes before it is in
+    // place and is no reconnect.
+    pb.realtime
+      .subscribe("PB_CONNECT", () => {
+        if (subscribed && !cancelled) {
+          if (timer.current) {
+            clearTimeout(timer.current);
+          }
+          void load();
+        }
+      })
+      .then((stop) => {
+        if (cancelled) {
+          void stop();
+        } else {
+          stopConnect = stop;
+        }
+      })
+      .catch(() => {
+        // the list's own subscription says why
+      });
+
     return () => {
       cancelled = true;
       pendingLoads.current++; // what is still loading belongs to an older filter
+      arrived.current = null;
       if (timer.current) {
         clearTimeout(timer.current);
       }
       void unsubscribe?.();
+      void stopConnect?.();
     };
-  }, [collection, enabled, expand, fields, filter, load]);
+  }, [collection, enabled, expand, fields, filter, inPlace, load]);
 
-  return { items, total, loading, error, reload: load };
+  // the same state while nothing changed, so that a list shared through a
+  // context, as the Layout's servers, renders its readers again only then
+  return useMemo(
+    () => ({ items, total, loading, error, reload: load }),
+    [items, total, loading, error, load],
+  );
+}
+
+/** The options of a subscription without those not set: each set of options
+ * makes a topic of its own. */
+function subscribeOptions(options: Record<string, string | undefined>) {
+  const set = Object.entries(options).filter(([, value]) => value);
+  return set.length > 0 ? Object.fromEntries(set) : undefined;
+}
+
+/** A record of a page, or the update of it that arrived while the page was
+ * read, unless the page's copy is newer. */
+function newer<T extends RecordModel>(item: T, update: T | undefined): T {
+  return update && !(item.updated > update.updated) ? update : item;
 }
 
 type RecordEvent<T> = { action: string; record: T };
@@ -143,7 +252,10 @@ function applyEvent<T extends RecordModel>(records: Map<string, T>, event: Recor
  * joins, a changed one replaces its copy and a deleted one leaves, without
  * loading the list again. For lists too long to reload on every change, such
  * as two weeks of backup runs. The records come in no order; `fields` must
- * name `updated`.
+ * name `updated`. A `sort` orders the read only, for an index that serves the
+ * filter: PocketBase reads a list whose rule names `@request.auth` with a
+ * join and DISTINCT, and SQLite then goes through every record by id unless
+ * the read is sorted by the field the index starts with.
  *
  * The list is read once the subscription is in place, so that nothing changes
  * unseen between the two, and again after each reconnect of the realtime
@@ -151,9 +263,9 @@ function applyEvent<T extends RecordModel>(records: Map<string, T>, event: Recor
  */
 export function useLiveRecords<T extends RecordModel>(
   collection: string,
-  options: { filter?: string; fields?: string; enabled?: boolean } = {},
+  options: { filter?: string; sort?: string; fields?: string; enabled?: boolean } = {},
 ): ListState<T> {
-  const { filter, fields, enabled = true } = options;
+  const { filter, sort, fields, enabled = true } = options;
 
   const [items, setItems] = useState<T[]>([]);
   const [loading, setLoading] = useState(enabled);
@@ -201,7 +313,7 @@ export function useLiveRecords<T extends RecordModel>(
         early = [];
       }
       pb.collection(collection)
-        .getFullList<T>({ filter, fields, batch: 1000 })
+        .getFullList<T>({ filter, sort, fields, batch: 1000 })
         .then((list) => {
           if (cancelled || current !== reads) {
             return;
@@ -290,7 +402,7 @@ export function useLiveRecords<T extends RecordModel>(
       void unsubscribe?.();
       void stopConnect?.();
     };
-  }, [collection, enabled, fields, filter, version]);
+  }, [collection, enabled, fields, filter, sort, version]);
 
   const reload = useCallback(() => setVersion((current) => current + 1), []);
 
