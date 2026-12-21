@@ -35,6 +35,9 @@ const (
 type changeBackups struct {
 	mu      sync.Mutex
 	pending bool
+	// armed counts the backups after a change that were armed, for tests:
+	// the panel's other work arms timers of its own
+	armed int
 	// delay and spacing replace changeDelay and changeSpacing when set
 	delay, spacing atomic.Int64
 }
@@ -142,6 +145,7 @@ func (p *Panel) panelBackupSoon(delay time.Duration) {
 		return
 	}
 	p.changes.pending = true
+	p.changes.armed++
 	p.later.after(delay, p.panelBackupAfterChange)
 }
 

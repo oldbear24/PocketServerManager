@@ -132,15 +132,15 @@ func TestAChangeQueuesAPanelBackupOnce(t *testing.T) {
 // TestEveryChangeOfTheServersBacksThePanelUp (#32): an enrollment, a
 // removal and a revocation each make the panel back itself up a while later,
 // and the changes that come meanwhile wait for the same backup; any other
-// change of a server does not.
+// change of a server does not. The backups armed are counted, not the
+// panel's timers: its other work, such as the recovery alerts' look a few
+// seconds after a change, arms and fires timers of its own meanwhile.
 func TestEveryChangeOfTheServersBacksThePanelUp(t *testing.T) {
 	f, _ := changeFixture(t, time.Hour, time.Hour)
 	pending := func() (bool, int) {
 		f.p.changes.mu.Lock()
 		defer f.p.changes.mu.Unlock()
-		f.p.later.mu.Lock()
-		defer f.p.later.mu.Unlock()
-		return f.p.changes.pending, len(f.p.later.timers)
+		return f.p.changes.pending, f.p.changes.armed
 	}
 	clear := func() {
 		f.p.changes.mu.Lock()
@@ -170,15 +170,15 @@ func TestEveryChangeOfTheServersBacksThePanelUp(t *testing.T) {
 		_, before := pending()
 		serial++
 		change.make()
-		if on, timers := pending(); !on || timers != before+1 {
-			t.Errorf("%s: pending %v, %d timers, not %d", change.name, on, timers, before+1)
+		if on, armed := pending(); !on || armed != before+1 {
+			t.Errorf("%s: pending %v, %d backups armed, not %d", change.name, on, armed, before+1)
 		}
 		// the next change waits for the same backup
 		_, before = pending()
 		serial++
 		testutil.NewHost(t, f.app, fmt.Sprintf("new-%d", serial))
-		if on, timers := pending(); !on || timers != before {
-			t.Errorf("%s, then an enrollment: pending %v, %d timers, not %d", change.name, on, timers, before)
+		if on, armed := pending(); !on || armed != before {
+			t.Errorf("%s, then an enrollment: pending %v, %d backups armed, not %d", change.name, on, armed, before)
 		}
 	}
 
@@ -189,8 +189,8 @@ func TestEveryChangeOfTheServersBacksThePanelUp(t *testing.T) {
 	if err := f.app.Save(other); err != nil {
 		t.Fatal(err)
 	}
-	if on, timers := pending(); on || timers != before {
-		t.Errorf("a server that changed: pending %v, %d timers, not %d", on, timers, before)
+	if on, armed := pending(); on || armed != before {
+		t.Errorf("a server that changed: pending %v, %d backups armed, not %d", on, armed, before)
 	}
 }
 
