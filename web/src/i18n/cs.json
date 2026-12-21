@@ -61,13 +61,6 @@
     "forbiddenTitle": "K této stránce nemáš přístup",
     "forbiddenText": "Pokud ho potřebuješ, požádej administrátora."
   },
-  "later": {
-    "title": "Přijde v milníku {{milestone}}",
-    "roadmap": "Zobrazit roadmapu",
-    "backups": "Zálohovací úlohy, retence a obnova v této verzi ještě nejsou.",
-    "sites": "Statické a PHP weby v této verzi ještě nejsou.",
-    "domains": "DNS poskytovatelé a certifikáty v této verzi ještě nejsou."
-  },
   "host": {
     "status": {
       "online": "Online",

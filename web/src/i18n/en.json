@@ -55,13 +55,6 @@
     "forbiddenTitle": "You have no access to this page",
     "forbiddenText": "Ask an administrator if you need it."
   },
-  "later": {
-    "title": "Coming in milestone {{milestone}}",
-    "roadmap": "See the roadmap",
-    "backups": "Backup jobs, retention and restores are not available in this version yet.",
-    "sites": "Static and PHP sites are not available in this version yet.",
-    "domains": "DNS providers and certificates are not available in this version yet."
-  },
   "host": {
     "status": {
       "online": "Online",
