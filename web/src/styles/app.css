@@ -4144,3 +4144,29 @@ a.list-link:hover {
   border-top: 1px solid var(--border);
   font-size: 13px;
 }
+
+/* the drawers of a rule and of a channel: their fields and their groups of
+   choices */
+.rule-form,
+.channel-form {
+  display: grid;
+  gap: 14px;
+}
+
+.rule-channels,
+.quiet-hours {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rule-channels legend,
+.quiet-hours legend {
+  padding: 0;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+}
