@@ -198,6 +198,8 @@ func Send(ctx context.Context, channel Channel, message Message, network Network
 	}
 	var failure *Failure
 	switch channel.Kind {
+	case KindEmail:
+		failure = sendEmail(ctx, channel, message, network)
 	case KindNtfy:
 		failure = sendNtfy(ctx, channel, message, network)
 	case KindGotify:
