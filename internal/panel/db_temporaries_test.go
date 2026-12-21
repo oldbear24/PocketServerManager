@@ -83,11 +83,18 @@ func TestTemporaryDatabasesGoAtTheirTime(t *testing.T) {
 		t.Fatalf("%d discards while the server is offline", len(found))
 	}
 
-	f.dbAgent()
+	stream := f.dbAgent()
 	f.p.SweepTemporaries(time.Now())
 	found := f.discards()
 	if len(found) != 2 {
 		t.Fatalf("%d discards, not 2", len(found))
+	}
+	// the queue sends the connected agent the first discard, which holds
+	// the server's resource, in the background, once it kept it as sent;
+	// the second waits for it. An answer before the queue's save could be
+	// undone by that save, so the test ends a discard only after that.
+	if got := f.received(stream); got.GetId() != found[0].Id {
+		t.Fatalf("the agent got %s, not the first discard %s", got.GetId(), found[0].Id)
 	}
 	byName := map[string]*core.Record{}
 	for _, command := range found {
