@@ -4145,6 +4145,12 @@ a.list-link:hover {
   font-size: 13px;
 }
 
+.alert-actions {
+  margin-top: 0;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+}
+
 /* the notification channels: cards as the DNS providers' */
 .channel-grid {
   display: grid;

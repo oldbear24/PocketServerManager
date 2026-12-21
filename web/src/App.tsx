@@ -8,6 +8,7 @@ import { EmptyState } from "./components/ui";
 import { AuthProvider, hasRole, useAuth } from "./lib/auth";
 import type { Role } from "./lib/pb";
 import { AgentsPage } from "./pages/Agents";
+import { AlertsPage } from "./pages/Alerts";
 import { AuditPage } from "./pages/Audit";
 import { BackupsPage } from "./pages/Backups";
 import { ComponentDemoPage } from "./pages/ComponentDemo";
@@ -83,6 +84,7 @@ export function AppRoutes() {
         <Route path="sites/new" element={<SiteNewPage />} />
         <Route path="sites/:id" element={<SitesPage />} />
         <Route path="domains" element={<DomainsPage />} />
+        <Route path="alerts/:tab?" element={<AlertsPage />} />
         <Route
           path="agents"
           element={
