@@ -31,6 +31,10 @@ func bootMigrationPanel(t *testing.T) *core.BaseApp {
 	})
 	p := New(app, &Config{MasterKey: testutil.MasterKey, GRPCAddr: "127.0.0.1:0"}, testUI)
 	p.Register()
+	// what the hooks would do later, such as the removal of a site's files
+	// that a migration reverted, ends before the app is torn down, as the
+	// panel's stop does it (cleanups run last first)
+	t.Cleanup(p.later.stop)
 	// as the panel's start does, for the targets' sealed fields
 	if err := p.loadMasterKey(); err != nil {
 		t.Fatal(err)
@@ -119,7 +123,8 @@ func checkRestoresSchema(t *testing.T, app core.App) {
 		}
 	}
 	for _, field := range restores.Fields {
-		if _, ok := want[field.GetName()]; !ok && !slices.Contains([]string{"id", "created", "updated"}, field.GetName()) {
+		if _, ok := want[field.GetName()]; !ok && !slices.Contains([]string{"id", "created", "updated"}, field.GetName()) &&
+			!slices.Contains(laterFields[schema.BackupRestores], field.GetName()) {
 			t.Errorf("backup_restores has a field %s no part expects", field.GetName())
 		}
 	}
@@ -130,12 +135,13 @@ func checkRestoresSchema(t *testing.T, app core.App) {
 			t.Errorf("%s is not a required relation removed with its record", name)
 		}
 	}
+	// #30's values first; #53's migration adds its own after them
 	for name, values := range map[string][]string{
 		"status":        schema.RestoreStates,
 		"mode":          {schema.RestoreOriginal, schema.RestorePath, schema.RestoreDownload},
 		"download_kind": {schema.DownloadDir, schema.DownloadFile},
 	} {
-		if field, ok := restores.Fields.GetByName(name).(*core.SelectField); !ok || !slices.Equal(field.Values, values) {
+		if field, ok := restores.Fields.GetByName(name).(*core.SelectField); !ok || len(field.Values) < len(values) || !slices.Equal(field.Values[:len(values)], values) {
 			t.Errorf("%s takes %v", name, restores.Fields.GetByName(name))
 		}
 	}
@@ -206,6 +212,9 @@ func saveFullRestore(t *testing.T, app core.App, f restoreFixture) *core.Record 
 // backup_restores with the fields that #30's agent, panel and web parts code
 // against, and commands get their cancel fields.
 func TestTheRestoresMigrationAppliesToAFreshDatabase(t *testing.T) {
+	// it migrates an app of its own from the start, the slowest work of
+	// the package under the race detector: beside the other such tests
+	t.Parallel()
 	app := bootMigrationPanel(t)
 	if err := app.RunAllMigrations(); err != nil {
 		t.Fatalf("the migrations of a fresh install fail: %v", err)
@@ -230,6 +239,9 @@ func TestTheRestoresMigrationAppliesToAFreshDatabase(t *testing.T) {
 // keeps its records; reverting it removes the collection and the fields and
 // keeps the rest; it applies again after that.
 func TestTheRestoresMigrationAppliesOverBackupJobs(t *testing.T) {
+	// it migrates an app of its own from the start, the slowest work of
+	// the package under the race detector: beside the other such tests
+	t.Parallel()
 	app := bootMigrationPanel(t)
 	if _, err := core.NewMigrationsRunner(app, migrationsBefore(t, restoresMigration)).Up(); err != nil {
 		t.Fatalf("the migrations through 1769000000 fail: %v", err)

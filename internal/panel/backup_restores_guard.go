@@ -25,7 +25,8 @@ import (
 // restore of the stack's server, queued or running, to the original location
 // of the stack's Compose project, or whose preview stops a container of the
 // project, whatever its mode and its stack: a restore of a folder or of a
-// volume that the stack mounts stops the stack's containers as well.
+// volume that the stack mounts stops the stack's containers as well; or a
+// restore of a database whose plan stops the project.
 func (p *Panel) restoreHolding(stack *core.Record) *core.Record {
 	return p.restoreHoldingProject(stack.GetString("host"), stack.GetString("name"))
 }
@@ -35,10 +36,17 @@ func (p *Panel) restoreHoldingProject(hostID, project string) *core.Record {
 		return nil
 	}
 	for _, restore := range p.openRestores(hostID) {
-		if restore.GetString("mode") == schema.RestoreOriginal && restore.GetString("stack_name") == project {
+		// a restore of a stack's database holds it as one of its data (#53)
+		if (restore.GetString("mode") == schema.RestoreOriginal || restore.GetString("mode") == schema.RestoreDatabase) &&
+			restore.GetString("stack_name") == project {
 			return restore
 		}
 		if slices.Contains(stoppedProjects(restore), project) {
+			return restore
+		}
+		// the other stacks whose env names a database's secret, which its
+		// plan stops whether or not they ran at the preview (#53)
+		if root, ok := databaseRoot(restore); ok && slices.Contains(root.StopProjects, project) {
 			return restore
 		}
 	}
@@ -66,7 +74,9 @@ func restoreHoldMessage(name string) string {
 // guardRestoringStack refuses, while a restore holds a stack, the API's
 // commands of the stack and the starts, restarts and removals of its
 // containers; and of any container a started restore stops, whichever
-// stack it is in.
+// stack it is in. A shared server's own stack, and every command of its
+// containers, wait while a restore of one of its databases or a restore
+// test runs in its container (#53).
 func (p *Panel) guardRestoringStack(e *core.RecordRequestEvent) error {
 	commandType := e.Record.GetString("type")
 	host := e.Record.GetString("host")
@@ -74,9 +84,22 @@ func (p *Panel) guardRestoringStack(e *core.RecordRequestEvent) error {
 		DockerID string `json:"docker_id"`
 		Name     string `json:"name"`
 		Project  string `json:"project"`
+		Site     string `json:"site"`
 	}
 	if err := e.Record.UnmarshalJSONField("payload", &payload); err != nil {
 		return e.Next()
+	}
+	// a restore of a site's database stops its PHP containers (#53)
+	if strings.HasPrefix(commandType, "site.") && p.restoreHoldingSite(host, payload.Site) != nil {
+		return e.Error(http.StatusConflict, siteRestoreMessage(payload.Site), nil)
+	}
+	if strings.HasPrefix(commandType, "container.") && payload.DockerID != "" {
+		if container, err := p.App.FindFirstRecordByFilter(schema.Containers, "host={:host} && docker_id={:id}",
+			dbx.Params{"host": host, "id": payload.DockerID}); err == nil {
+			if held := p.serverProjectHeld(host, container.GetString("project")); held != "" {
+				return e.Error(http.StatusConflict, held, nil)
+			}
+		}
 	}
 	switch commandType {
 	case "container.start", "container.restart", "container.remove":
@@ -101,8 +124,24 @@ func (p *Panel) guardRestoringStack(e *core.RecordRequestEvent) error {
 		if p.restoreHoldingProject(host, project) != nil {
 			return e.Error(http.StatusConflict, restoreHoldMessage(project), nil)
 		}
+		if held := p.serverProjectHeld(host, project); held != "" {
+			return e.Error(http.StatusConflict, held, nil)
+		}
 	}
 	return e.Next()
+}
+
+// serverProjectHeld says why a Compose project of a server waits, if it is a
+// shared database server's own stack that serverStackHeld holds.
+func (p *Panel) serverProjectHeld(hostID, project string) string {
+	if project == "" {
+		return ""
+	}
+	stack, err := p.App.FindFirstRecordByFilter(schema.Stacks, "host={:host} && name={:name}", dbx.Params{"host": hostID, "name": project})
+	if err != nil {
+		return ""
+	}
+	return p.serverStackHeld(stack)
 }
 
 // restoreStops tells whether a started restore of a server stops a
@@ -128,6 +167,15 @@ func (p *Panel) restoreWriting(job *core.Record) *core.Record {
 	backedUp := []destination{}
 	project := ""
 	switch job.GetString("source_kind") {
+	case schema.SourceDatabase:
+		// a restore back into the job's database (#53)
+		for _, restore := range restores {
+			if restore.GetString("mode") == schema.RestoreDatabase && job.GetString("database") != "" &&
+				restore.GetString("database") == job.GetString("database") {
+				return restore
+			}
+		}
+		return nil
 	case schema.SourceVolume:
 		backedUp = append(backedUp, destination{volume: job.GetString("source")})
 	case schema.SourcePath:
