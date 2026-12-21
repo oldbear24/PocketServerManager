@@ -60,6 +60,16 @@ const (
 	Deployments    = "deployments"
 	SitePHP        = "site_php"
 	ScheduledTasks = "scheduled_tasks"
+	// AlertRules are the thresholds, the delay and the channels of each kind
+	// of alert (#34): one record per kind, which the migration seeds and only
+	// the panel's route changes.
+	AlertRules = "alert_rules"
+	// NotificationChannels are where notifications go (#34): e-mail through
+	// the panel's SMTP relay, ntfy, Gotify or a webhook.
+	NotificationChannels = "notification_channels"
+	// AlertDeliveries are the outbox and the ledger of notifications (#34):
+	// one per alert, channel and event, never sent twice.
+	AlertDeliveries = "alert_deliveries"
 )
 
 // What a scheduled task runs in (#51).
@@ -323,7 +333,7 @@ const PanelTable = "_pc_panel"
 // Reserved names of collections that land with later features. They are listed
 // here so that nothing else takes them; see docs/data-model.md for their fields.
 var Reserved = []string{
-	"api_tokens", "alert_rules", "notification_channels",
+	"api_tokens",
 }
 
 // User roles.
@@ -515,25 +525,99 @@ const (
 	AlertResolved     = "resolved"
 )
 
+// Severities lists the severities of events and alerts, the least severe
+// first.
+var Severities = []string{SeverityInfo, SeverityWarning, SeverityCritical}
+
+// Kinds of notification channels (#34).
+const (
+	// ChannelEmail sends through the panel's SMTP relay (settings.smtp_*).
+	ChannelEmail   = "email"
+	ChannelNtfy    = "ntfy"
+	ChannelGotify  = "gotify"
+	ChannelWebhook = "webhook"
+)
+
+// ChannelKinds lists the kinds of notification channels.
+var ChannelKinds = []string{ChannelEmail, ChannelNtfy, ChannelGotify, ChannelWebhook}
+
+// States of a notification channel: unknown until it sent or was tested, ok
+// after a send that succeeded, error after one that failed for good.
+const (
+	ChannelUnknown = "unknown"
+	ChannelOK      = "ok"
+	ChannelError   = "error"
+)
+
+// ChannelStates lists the states of a notification channel.
+var ChannelStates = []string{ChannelUnknown, ChannelOK, ChannelError}
+
+// What a delivery of a notification tells (#34). A channel is told each at
+// most once per alert.
+const (
+	DeliveryOpened    = "opened"
+	DeliveryEscalated = "escalated"
+	DeliveryResolved  = "resolved"
+)
+
+// DeliveryEvents lists what a delivery of a notification tells.
+var DeliveryEvents = []string{DeliveryOpened, DeliveryEscalated, DeliveryResolved}
+
+// States of a delivery of a notification (#34).
+const (
+	// DeliveryPending waits for its next_attempt.
+	DeliveryPending = "pending"
+	// DeliverySending is claimed: the claim was stored before the send.
+	DeliverySending = "sending"
+	DeliverySent    = "sent"
+	// DeliveryFailed failed for good, or after its last attempt.
+	DeliveryFailed = "failed"
+	// DeliverySkipped was not sent, and never will be: its reason says why.
+	DeliverySkipped = "skipped"
+	// DeliveryUncertain was being sent when the panel stopped: it may have
+	// arrived, and is never sent again.
+	DeliveryUncertain = "uncertain"
+)
+
+// DeliveryStates lists the states of a delivery of a notification.
+var DeliveryStates = []string{
+	DeliveryPending, DeliverySending, DeliverySent, DeliveryFailed, DeliverySkipped, DeliveryUncertain,
+}
+
+// Why a delivery was skipped or is uncertain, as its reason says.
+const (
+	// ReasonAcknowledged: its alert was acknowledged before it was sent.
+	ReasonAcknowledged = "acknowledged"
+	// ReasonResolvedBeforeSent: its alert was resolved before it was sent.
+	ReasonResolvedBeforeSent = "resolved_before_sent"
+	// ReasonRuleDisabled: the rule of its alert's kind was disabled.
+	ReasonRuleDisabled = "rule_disabled"
+	// ReasonChannelDisabled: its channel was disabled.
+	ReasonChannelDisabled = "channel_disabled"
+	// ReasonPanelStopped: the panel stopped while it was being sent.
+	ReasonPanelStopped = "panel_stopped"
+)
+
 // Encrypted lists the fields marked 🔒 in docs/data-model.md. They are text
 // fields hidden from the API, sealed with the master key before they are stored
-// and never written to the audit log. Collections of later milestones are listed
-// too, so a new collection cannot be added without its secrets being covered.
+// and never written to the audit log. Every collection listed exists, which the
+// tests of the panel and the audit check, so a collection's secrets are listed
+// in the change that adds it.
 var Encrypted = map[string][]string{
-	Stacks:                  {"secrets"},
-	InternalCA:              {"root_key", "agent_intermediate_key", "server_key", "lan_intermediate_key"},
-	"notification_channels": {"config"},
-	Sites:                   {"webhook_secret", "basic_auth", "git_token"},
-	SitePHP:                 {"secrets"},
-	Settings:                {"smtp_password"},
-	DNSProviders:            {"credentials"},
-	Domains:                 {"basic_auth"},
-	ACMEAccounts:            {"key", "eab_hmac"},
-	Certificates:            {"key_pem"},
-	DBServers:               {"admin_password"},
-	DBUsers:                 {"password", "pending_password"},
-	DBMoves:                 {"secrets"},
-	BackupTargets:           {"credentials", "repo_password"},
+	Stacks:               {"secrets"},
+	InternalCA:           {"root_key", "agent_intermediate_key", "server_key", "lan_intermediate_key"},
+	NotificationChannels: {"config"},
+	Sites:                {"webhook_secret", "basic_auth", "git_token"},
+	SitePHP:              {"secrets"},
+	Settings:             {"smtp_password"},
+	DNSProviders:         {"credentials"},
+	Domains:              {"basic_auth"},
+	ACMEAccounts:         {"key", "eab_hmac"},
+	Certificates:         {"key_pem"},
+	DBServers:            {"admin_password"},
+	DBUsers:              {"password", "pending_password"},
+	DBMoves:              {"secrets"},
+	BackupTargets:        {"credentials", "repo_password"},
 }
 
 // AuditedCollection describes how changes of one collection are audited.
@@ -556,8 +640,9 @@ type AuditedCollection struct {
 }
 
 // Audited lists the configuration collections covered by the change audit.
-// High-volume or derived data (inventory, metrics, events, diagnostics) is not
-// audited, and commands are shown from the commands collection.
+// High-volume or derived data (inventory, metrics, events, alerts and their
+// deliveries, diagnostics) is not audited, and commands are shown from the
+// commands collection.
 var Audited = []AuditedCollection{
 	{Name: Users, Label: "email", Ignore: []string{"lastLogin"}},
 	{Name: Hosts, Label: "name", Ignore: []string{
@@ -575,8 +660,9 @@ var Audited = []AuditedCollection{
 	{Name: Stacks, Label: "name", Host: "host", Revision: "current_revision", Ignore: []string{"status", "current_revision", "deployed_revision", "deployed_at", "label_problems", "labels_at"}},
 	{Name: Settings, Label: "public_url"},
 	{Name: "api_tokens", Label: "name", Ignore: []string{"last_used_at", "last_used_ip"}},
-	{Name: "alert_rules", Label: "kind"},
-	{Name: "notification_channels", Label: "kind"},
+	{Name: AlertRules, Label: "kind"},
+	// what its sends did is no configuration (#34)
+	{Name: NotificationChannels, Label: "name", Ignore: []string{"status", "last_error", "last_sent_at", "last_test_at"}},
 	{Name: Sites, Label: "name", Host: "host", Ignore: []string{"active_deployment"}, Redact: []string{"basic_auth_users"}},
 	{Name: SitePHP, Label: "site", Ignore: []string{"state", "image", "applied_at", "last_error"}},
 	{Name: ScheduledTasks, Label: "command", Ignore: []string{

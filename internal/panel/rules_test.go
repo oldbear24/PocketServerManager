@@ -98,6 +98,16 @@ func TestAPIRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// #34: the rules are seeded, one per kind; channels and deliveries are
+	// the panel's to write
+	records[schema.AlertRules], err = app.FindFirstRecordByData(schema.AlertRules, "kind", "host_cpu_high")
+	if err != nil {
+		t.Fatal(err)
+	}
+	records[schema.NotificationChannels] = saveRecord(t, app, schema.NotificationChannels, map[string]any{"name": "rules",
+		"kind": schema.ChannelWebhook, "enabled": true, "config": `{"url":"https://hooks.example.com/x","secret":"s"}`})
+	records[schema.AlertDeliveries] = saveRecord(t, app, schema.AlertDeliveries, map[string]any{"alert": records[schema.Alerts].Id,
+		"channel": records[schema.NotificationChannels].Id, "event": schema.DeliveryOpened, "status": schema.DeliverySent})
 
 	// bodies that would be valid, so a create can only fail because of the rule
 	bodies := map[string]string{
@@ -141,6 +151,12 @@ func TestAPIRules(t *testing.T) {
 		{schema.BackupRestores, operators, nobody, nobody, nobody},
 		// viewers see what the checks found, as they see the runs
 		{schema.BackupChecks, everyone, nobody, nobody, nobody},
+		// thresholds are no secret; the panel's route changes them (#34)
+		{schema.AlertRules, everyone, nobody, nobody, nobody},
+		// where notifications go, and what was sent: admins only, written
+		// through the panel's routes and its dispatcher (#34)
+		{schema.NotificationChannels, adminsOnly, nobody, nobody, nobody},
+		{schema.AlertDeliveries, adminsOnly, nobody, nobody, nobody},
 	}
 
 	for _, row := range matrix {

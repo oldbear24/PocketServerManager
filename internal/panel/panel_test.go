@@ -45,6 +45,8 @@ func TestFreshDataDirHasAllCollections(t *testing.T) {
 		schema.Volumes, schema.Networks, schema.InternalCA, schema.Settings, schema.AuditLog,
 		schema.DiagnosticBundles, schema.DBServers, schema.Databases, schema.DBUsers, schema.DBNetworks,
 		schema.DBDumps, schema.DBMoves,
+		// #34
+		schema.AlertRules, schema.NotificationChannels, schema.AlertDeliveries,
 	} {
 		if _, err := app.FindCollectionByNameOrId(name); err != nil {
 			t.Errorf("collection %s is missing: %v", name, err)
@@ -64,9 +66,11 @@ func TestEncryptedFieldsAreHiddenText(t *testing.T) {
 	_, app, _ := newTestPanel(t)
 
 	for name, fields := range schema.Encrypted {
+		// every collection listed exists: its secrets land with it
 		collection, err := app.FindCollectionByNameOrId(name)
 		if err != nil {
-			continue // lands with a later milestone
+			t.Errorf("%s is listed with secrets but does not exist: %v", name, err)
+			continue
 		}
 
 		for _, field := range fields {

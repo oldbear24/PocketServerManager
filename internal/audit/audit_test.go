@@ -304,6 +304,10 @@ func secretValue(collection, field, secret string) string {
 		// the user name, as the hash's characters are bcrypt's own
 		return secret + ":$2a$05$6PVNJize1kOg8S8pGtSUw.DfmvfGyAZxXEGMlQNylBUi5z9iaiBRW"
 	}
+	if collection == schema.NotificationChannels && field == "config" {
+		// the JSON of an ntfy channel, its token the secret (#34)
+		return `{"url":"https://ntfy.example.com","topic":"alerts","token":"` + secret + `"}`
+	}
 	return secret
 }
 
@@ -364,13 +368,16 @@ func TestNoSecretInAuditLog(t *testing.T) {
 		// #28
 		schema.BackupTargets: {"kind": "local"},
 		schema.Sites:         {"host": edgeHost.Id, "source": "empty"},
+		// #34: config is the JSON of its kind
+		schema.NotificationChannels: {"kind": schema.ChannelNtfy},
 	}
 
 	covered := 0
 	for name, fields := range schema.Encrypted {
+		// every collection listed exists: its secrets land with it
 		collection, err := env.app.FindCollectionByNameOrId(name)
 		if err != nil {
-			continue // lands with a later milestone
+			t.Fatalf("%s is listed with secrets but does not exist: %v", name, err)
 		}
 		covered++
 
