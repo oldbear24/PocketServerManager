@@ -140,6 +140,20 @@ type Panel struct {
 	backupPass sync.Mutex
 	// checkPass holds a pass of the integrity checks' scheduler (#31).
 	checkPass sync.Mutex
+	// alertPass holds a pass of the alerts' evaluation, and notifyPass one
+	// of the notifications' (#34): PocketBase's cron starts each every
+	// minute whether the one before has ended or not.
+	alertPass  sync.Mutex
+	notifyPass sync.Mutex
+	// notifyWake is set while a pass of the notifications after a save of
+	// an alert is due (#34).
+	notifyWake atomic.Bool
+	// notifier is the lifetime of the notifications' sends (#34).
+	notifier notifyState
+	// NotifyLoopback lets the notification channels reach loopback
+	// addresses, for tests whose receivers listen there; set from Go only,
+	// as ManualEdges is (#34).
+	NotifyLoopback atomic.Bool
 
 	// restoreWatch is set while panel_restored is open, from a restored
 	// panel's first start, and from any start after it, until every server
@@ -249,6 +263,8 @@ func (p *Panel) Register() {
 	p.registerChangeBackups()
 	p.registerPocketBaseBackups()
 	p.registerRecovery()
+	// alerts' evaluation and notifications (#34)
+	p.registerAlerting()
 
 	p.App.OnServe().BindFunc(func(e *core.ServeEvent) error {
 		// PocketBase's default installer opens the machine's default browser with a
@@ -307,6 +323,7 @@ func (p *Panel) Register() {
 		p.bindSiteRoutes(group)
 		p.bindTaskRoutes(group)
 		p.bindMailRoutes(group)
+		p.bindAlertRoutes(group)
 		p.bindProvisionRoutes(group)
 		p.bindLANRoutes(group)
 		p.bindBackupRoutes(group)
@@ -328,6 +345,9 @@ func (p *Panel) Register() {
 
 		// the recovery's alerts, with the gateway started (#32)
 		p.evaluateRecoveryAlerts()
+		// the notifications' sends, after what a stopped panel left
+		// sending is uncertain (#34)
+		p.startNotifications()
 		// a backup after a change that the panel's stop dropped (#32)
 		p.resumeChangeBackup()
 
@@ -338,6 +358,9 @@ func (p *Panel) Register() {
 		// issuances under way stop waiting for answers
 		p.stopACME()
 		p.stopHTTPS()
+		// the notifications' sends end first: later's passes wait for them
+		// otherwise, up to their timeout each (#34)
+		p.stopNotifications()
 		p.later.stop()
 		p.Streams.Close()
 		if p.Gateway != nil {
@@ -360,6 +383,10 @@ func (p *Panel) Register() {
 	p.App.Cron().MustAdd("pocketcloud_events_retention", "50 3 * * *", func() {
 		if err := events.Prune(p.App, eventRetention); err != nil {
 			p.Log.Error("event retention failed", "error", err)
+		}
+		// resolved alerts, with their deliveries (#34)
+		if err := events.PruneAlerts(p.App, events.AlertRetention); err != nil {
+			p.Log.Error("alert retention failed", "error", err)
 		}
 	})
 }
