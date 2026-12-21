@@ -37,7 +37,8 @@ const (
 		"mem_used_bytes,mem_bytes,disk_used_bytes,disk_total_bytes,rtt_ms,last_seen,agent_version"
 	// openAlertsFields are web/src/lib/alerts.tsx's openAlertsQuery's:
 	// Layout's one list of the open alerts, which the Overview shares.
-	openAlertsFields = "id,collectionId,collectionName,rule,target,host,severity,status,first_seen,last_seen,message,updated"
+	openAlertsFields = "id,collectionId,collectionName,rule,target,host,severity,status,first_seen,last_seen,message,updated," +
+		"data,acknowledged_at,acknowledged_label"
 	// sectionAlertsFields are web/src/lib/alerts.tsx's sectionAlertsQuery's,
 	// and the filters below its filters for web/src/lib/events.ts's
 	// domainAlertRules and backupAlertRules: the open alerts of the

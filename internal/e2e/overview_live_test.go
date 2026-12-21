@@ -34,7 +34,7 @@ const (
 	overviewHostFields = "id,collectionId,collectionName,updated,name,roles,status,stream_open,ip4,public_ip4,os,cpu_percent," +
 		"mem_used_bytes,mem_bytes,disk_used_bytes,disk_total_bytes,rtt_ms,last_seen,agent_version"
 	overviewContainerFields = "id,host,state,updated"
-	overviewAlertFields     = "id,collectionId,collectionName,rule,target,host,severity,status,first_seen,last_seen,message,updated"
+	overviewAlertFields     = "id,collectionId,collectionName,rule,target,host,severity,status,first_seen,last_seen,message,updated,data,acknowledged_at,acknowledged_label"
 	overviewCommandFields   = "id,collectionId,collectionName,created,updated,host,host_name,type,label,status,resource"
 	overviewQueueFilter     = "parent = '' && resource !~ 'backup-usage:%' && type !~ 'logs.%' && type !~ 'exec.%'" +
 		" && type !~ 'acme.challenge.%' && type !~ 'db.adminer.%' && type != 'site.php.status'" +

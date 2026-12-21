@@ -315,7 +315,8 @@ describe("the open alerts the Layout shares with its pages (#33)", () => {
       sort: "-last_seen",
       perPage: 200,
       fields:
-        "id,collectionId,collectionName,rule,target,host,severity,status,first_seen,last_seen,message,updated",
+        "id,collectionId,collectionName,rule,target,host,severity,status,first_seen,last_seen,message,updated," +
+        "data,acknowledged_at,acknowledged_label",
     });
   });
 

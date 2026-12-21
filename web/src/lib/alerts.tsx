@@ -18,7 +18,8 @@ export const openAlertsQuery: ListOptions = {
   sort: "-last_seen",
   perPage: 200,
   fields:
-    "id,collectionId,collectionName,rule,target,host,severity,status,first_seen,last_seen,message,updated",
+    "id,collectionId,collectionName,rule,target,host,severity,status,first_seen,last_seen,message,updated," +
+    "data,acknowledged_at,acknowledged_label",
 };
 
 /** The open alerts of some rules, as a section of the sidebar is marked by
@@ -57,4 +58,11 @@ export function useOpenAlerts(): ListState<Alert> {
     throw new Error("useOpenAlerts needs an AlertsProvider, as the Layout gives its pages");
   }
   return alerts;
+}
+
+/** The Layout's live list of the open alerts, or null outside an
+ * AlertsProvider: for what renders with and without one, such as the
+ * header's bell (#34), which then shows nothing. */
+export function useOptionalOpenAlerts(): ListState<Alert> | null {
+  return useContext(AlertsContext);
 }

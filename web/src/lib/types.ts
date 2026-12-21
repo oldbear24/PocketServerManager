@@ -116,15 +116,123 @@ export type Command = RecordModel & {
   parent?: string;
 };
 
+export type AlertSeverity = "info" | "warning" | "critical";
+
 export type Alert = RecordModel & {
   rule: string;
   target: string;
   host: string;
-  severity: "info" | "warning" | "critical";
+  severity: AlertSeverity;
   status: "open" | "acknowledged" | "resolved";
   first_seen: string;
   last_seen: string;
   message: string;
+  /** facts the title is translated with, such as percent, threshold,
+   * minutes, top_container, mount, restarts or days_left (#34); never a
+   * secret */
+  data?: Record<string, unknown> | null;
+  /** who acknowledged it and when: the label names a superuser too, who
+   * has no users id (#34) */
+  acknowledged_at?: string;
+  acknowledged_label?: string;
+  acknowledged_by?: string;
+  /** the severity it was acknowledged at: a higher one opens it again */
+  acknowledged_severity?: "" | AlertSeverity;
+  resolved_at?: string;
+};
+
+/** The kinds of alert rules (#34): a kind is an alert's rule, except
+ * backup_failed, which covers backup_skipped and backup_retention too, and
+ * other, which covers every rule of no other kind (alertrules.KindOf). */
+export type AlertKind =
+  | "agent_offline"
+  | "host_cpu_high"
+  | "host_disk_full"
+  | "container_restart_loop"
+  | "certificate_expiring"
+  | "certificate_failed"
+  | "backup_failed"
+  | "dns_provider_failed"
+  | "other";
+
+/** A kind's thresholds, as alert_rules.params holds them: percent and
+ * minutes (host_cpu_high), percent and critical_percent (host_disk_full),
+ * restarts and minutes (container_restart_loop), days and critical_days
+ * (certificate_expiring); none for the other kinds. */
+export type AlertRuleParams = {
+  percent?: number;
+  minutes?: number;
+  critical_percent?: number;
+  restarts?: number;
+  days?: number;
+  critical_days?: number;
+};
+
+/** One rule per kind, seeded by the panel; admins change it through
+ * PUT /api/pc/alert-rules/{kind} (#34). */
+export type AlertRule = RecordModel & {
+  kind: AlertKind;
+  /** off mutes the kind's notifications; a metric kind is not evaluated */
+  enabled: boolean;
+  /** how long an alert stays open before it is notified */
+  notify_after_s: number;
+  params: AlertRuleParams | null;
+  /** the notification channels' ids */
+  channels: string[];
+};
+
+export type NotificationChannelKind = "email" | "ntfy" | "gotify" | "webhook";
+
+/** Where notifications go (#34); admins read and write them, through the
+ * panel's routes only. Its configuration is sealed and never read back. */
+export type NotificationChannel = RecordModel & {
+  name: string;
+  kind: NotificationChannelKind;
+  enabled: boolean;
+  /** the least severity it is told of an alert's opening */
+  min_severity: "" | AlertSeverity;
+  send_resolved: boolean;
+  /** it may reach private addresses, such as a Gotify on the LAN */
+  allow_private: boolean;
+  /** the recipients of an e-mail channel, scheme://host[:port] of the
+   * others */
+  summary: string;
+  /** quiet hours, HH:MM in quiet_tz; both empty, or equal, is none */
+  quiet_from: string;
+  quiet_to: string;
+  quiet_tz: string;
+  status: "" | "unknown" | "ok" | "error";
+  last_error: string;
+  last_sent_at: string;
+  last_test_at: string;
+};
+
+export type AlertDeliveryStatus =
+  "pending" | "sending" | "sent" | "failed" | "skipped" | "uncertain";
+
+/** A notification of an alert through a channel: at most one per alert,
+ * channel and event, never sent twice (#34). Admins read them. */
+export type AlertDelivery = RecordModel & {
+  alert: string;
+  channel: string;
+  event: "opened" | "escalated" | "resolved";
+  status: "" | AlertDeliveryStatus;
+  /** what was, or will be, announced */
+  severity: "" | AlertSeverity;
+  attempts: number;
+  next_attempt: string;
+  claimed_at: string;
+  sent_at: string;
+  /** why it was skipped or is uncertain */
+  reason:
+    | ""
+    | "acknowledged"
+    | "resolved_before_sent"
+    | "rule_disabled"
+    | "channel_disabled"
+    | "panel_stopped";
+  /** redacted */
+  error: string;
 };
 
 export type HostEvent = RecordModel & {
