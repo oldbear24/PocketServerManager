@@ -84,10 +84,21 @@ CREATE TABLE IF NOT EXISTS latency (
 	count  INTEGER NOT NULL,
 	PRIMARY KEY (host, name, hour, bucket)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS restarts (
+	host  TEXT NOT NULL,
+	name  TEXT NOT NULL,
+	ts    INTEGER NOT NULL,
+	count INTEGER NOT NULL,
+	PRIMARY KEY (host, name, ts)
+) WITHOUT ROWID;
 `
 
 // KeepRequests is how long the hourly request counts of hostnames are kept.
 const KeepRequests = 48 * time.Hour
+
+// KeepRestarts is how long the restart ledger of containers is kept: far
+// longer than the longest window of container_restart_loop, two hours.
+const KeepRestarts = 24 * time.Hour
 
 // CPU and load are stored in hundredths, as integers: a REAL always takes 8 bytes.
 const hundredths = 100
@@ -303,6 +314,9 @@ func (s *Store) Rollup() error {
 	if _, err := tx.Exec(`DELETE FROM latency WHERE hour < ?`, now.Add(-KeepRequests).Unix()); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM restarts WHERE ts < ?`, now.Add(-KeepRestarts).Unix()); err != nil {
+		return err
+	}
 
 	// containers come and go; their series end with their last sample
 	result, err := tx.Exec(`DELETE FROM series WHERE NOT EXISTS (SELECT 1 FROM samples WHERE samples.series = series.id)`)
@@ -380,6 +394,9 @@ func (s *Store) DeleteHost(hostID string) error {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM latency WHERE host = ?`, hostID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM restarts WHERE host = ?`, hostID); err != nil {
 		return err
 	}
 
@@ -597,6 +614,25 @@ func (s *Store) AddRequests(hostID string, counts map[string]uint64) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// NoteRestarts adds delta restarts of a host's container, by its name, to
+// the restart ledger, at the second of at: the hook on the updates of
+// containers notes each rise of a container's restart count (#34), and
+// container_restart_loop counts them (RestartsSince). A second note at the
+// same second adds to the first. A delta under 1 notes nothing.
+func (s *Store) NoteRestarts(hostID, name string, delta int, at time.Time) error {
+	if delta < 1 {
+		return nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	_, err := s.db.Exec(`INSERT INTO restarts (host, name, ts, count) VALUES (?, ?, ?, ?)
+		ON CONFLICT (host, name, ts) DO UPDATE SET count = count + excluded.count`,
+		hostID, name, at.Unix(), delta)
+	return err
 }
 
 // LatencyBounds are the upper bounds of the latency buckets, in milliseconds,
