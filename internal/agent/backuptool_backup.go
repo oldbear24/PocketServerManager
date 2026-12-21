@@ -149,12 +149,13 @@ func (r restic) backup(ctx context.Context, run backupRun, stdin io.Reader) (*ba
 			return nil, err
 		}
 		defer dump.close()
+		dump.panel = run.stdinName == backup.PanelFileName
 		// restic runs the relay itself: this binary, with the dump's socket
 		self, err := os.Executable()
 		if err != nil {
 			self = "pocketcloud-agent"
 		}
-		fmt.Fprintf(r.log, "Backing up the dump as %s\n", run.stdinName)
+		fmt.Fprintf(r.log, "Backing up %s as %s\n", dump.what(), run.stdinName)
 		args = append(args, "--stdin-from-command", "--stdin-filename", run.stdinName, "--", self, "backup-tool", "relay", "--socket", run.relay)
 	} else {
 		fmt.Fprintf(r.log, "Backing up %s\n", strings.Join(run.paths, ", "))
@@ -172,8 +173,14 @@ func (r restic) backup(ctx context.Context, run backupRun, stdin io.Reader) (*ba
 	}
 	if dump != nil && code != 0 {
 		// the dump's own words say why, before restic's that it failed
-		if failure := dump.failure(); failure != "" {
-			return nil, &resticError{code: code, failure: backup.FailureSource, message: backup.Redact(failure, r.secrets...)}
+		if failure, exit := dump.failure(); failure != "" {
+			class := backup.FailureSource
+			if exit == backup.RelayRetry {
+				// EX_TEMPFAIL: the panel's copy broke off or came damaged
+				// (#32), or a dump that says another try may pass
+				class = backup.FailureInterrupted
+			}
+			return nil, &resticError{code: code, failure: class, message: backup.Redact(failure, r.secrets...)}
 		}
 	}
 	summary := summaryOf(out)
@@ -329,6 +336,17 @@ type dumpRelay struct {
 	accepted chan struct{}
 	conn     net.Conn
 	verdict  chan dumpVerdict
+	// panel says that the frames are the panel's copy of itself, which
+	// the agent fetched from the panel, not a dump (#32)
+	panel bool
+}
+
+// what names what comes through the relay.
+func (d *dumpRelay) what() string {
+	if d.panel {
+		return "the panel's copy"
+	}
+	return "the dump"
 }
 
 // dumpVerdict is how the frames that passed ended.
@@ -379,31 +397,42 @@ func (d *dumpRelay) serve(stdin io.Reader, mark func(string)) {
 	passed.CloseWithError(err)
 }
 
-// failure is what a dump said that restic did not save, once restic ended:
-// "" when restic never ran the relay or the dump ended well, as restic's own
-// error then says why.
-func (d *dumpRelay) failure() string {
+// failure is what a dump said that restic did not save, once restic ended,
+// and the exit code of its last frame: "" when restic never ran the relay or
+// the dump ended well, as restic's own error then says why. The code is 0
+// without an exit frame; backup.RelayRetry is a failure another try may
+// pass (#32).
+func (d *dumpRelay) failure() (string, int) {
 	d.close()
 	<-d.accepted
 	if d.conn == nil {
-		return ""
+		return "", 0
 	}
 	select {
 	case verdict := <-d.verdict:
 		switch {
 		case errors.Is(verdict.err, backup.ErrDumpCut):
-			return "the dump broke off before it said how it went, and restic saved no snapshot"
+			return d.what() + " broke off before it said how it went, and restic saved no snapshot", 0
 		case verdict.err != nil, verdict.end.Code == 0:
 			// restic stopped reading the dump, or failed after it
-			return ""
+			return "", 0
 		}
-		failure := fmt.Sprintf("the dump failed with exit code %d, and restic saved no snapshot", verdict.end.Code)
-		if message := strings.Join(strings.Fields(verdict.end.Message), " "); message != "" {
+		message := strings.Join(strings.Fields(verdict.end.Message), " ")
+		if d.panel && message != "" {
+			// the agent's own words name the panel's copy and say why
+			return "restic saved no snapshot: " + message, verdict.end.Code
+		}
+		verb := "failed"
+		if d.panel {
+			verb = "ended"
+		}
+		failure := fmt.Sprintf("%s %s with exit code %d, and restic saved no snapshot", d.what(), verb, verdict.end.Code)
+		if message != "" {
 			failure += ": " + message
 		}
-		return failure
+		return failure, verdict.end.Code
 	case <-time.After(dumpVerdictWait):
-		return ""
+		return "", 0
 	}
 }
 
