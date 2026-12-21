@@ -38,7 +38,10 @@
     "domainsAlert_one": "{{count}} open alert",
     "domainsAlert_other": "{{count}} open alerts",
     "backupsAlert_one": "{{count}} open alert",
-    "backupsAlert_other": "{{count}} open alerts"
+    "backupsAlert_other": "{{count}} open alerts",
+    "alerts": "Alerts",
+    "alertsCritical_one": "{{count}} critical",
+    "alertsCritical_other": "{{count}} critical"
   },
   "auth": {
     "signIn": "Sign in",
@@ -67,7 +70,8 @@
       "online": "Online",
       "degraded": "Degraded",
       "offline": "Offline",
-      "unknown": "Unknown"
+      "unknown": "Unknown",
+      "load": "Load"
     },
     "role": {
       "docker": "Docker host",
@@ -210,7 +214,11 @@
     "issuingFailed": "Issuing failed {{times}}× – {{error}}",
     "usageHigh": "{{value}} %, high usage",
     "loadFailed": "Could not load: {{error}}",
-    "retry": "Try again"
+    "retry": "Try again",
+    "cpuTop": "{{container}} takes the most",
+    "diskUsed": "{{percent}} % used, the limit is {{threshold}} %",
+    "restarts_one": "{{count}} restart in {{minutes}} min",
+    "restarts_other": "{{count}} restarts in {{minutes}} min"
   },
   "server": {
     "notFound": "This server does not exist.",
@@ -453,7 +461,8 @@
       "scheduled_tasks": "scheduled task",
       "api_tokens": "API token",
       "alert_rules": "alert rule",
-      "site_php": "PHP settings"
+      "site_php": "PHP settings",
+      "notification_channels": "notification channel"
     },
     "actionName": {
       "create": "Created",
@@ -800,12 +809,20 @@
     "certificate_failed": "Could not get the certificate {{name}}",
     "dns_provider_failed": "The DNS provider {{name}} reports an error",
     "backup_restore": "{{name}}: a restore needs attention",
+    "host_cpu_high": "{{name}}: CPU over {{threshold}} % for {{minutes}} min",
+    "host_disk_full": "{{name}}: {{mount}} is {{percent}} % full",
+    "container_restart_loop": "{{name}}: {{container}} keeps restarting",
+    "notification_failed": "Notifications via {{name}} fail",
     "unnamed": {
       "backup_check_failed": "A backup repository has errors",
       "backup_check_unverified": "A backup repository is not verified",
       "certificate_expiring": "A certificate expires soon",
       "certificate_failed": "Could not get a certificate",
-      "dns_provider_failed": "A DNS provider reports an error"
+      "dns_provider_failed": "A DNS provider reports an error",
+      "host_cpu_high": "A server's CPU is over {{threshold}} % for {{minutes}} min",
+      "host_disk_full": "A server's {{mount}} is {{percent}} % full",
+      "container_restart_loop": "The container {{container}} keeps restarting",
+      "notification_failed": "Notifications through a channel fail"
     }
   },
   "chart": {
@@ -2922,6 +2939,266 @@
       "banner_one": "{{count}} restore test failed: that backup could not be restored",
       "banner_other": "{{count}} restore tests failed: those backups could not be restored",
       "bannerAction": "Show the restore tests"
+    }
+  },
+  "alerts": {
+    "title": "Alerts",
+    "description": "What needs attention now, what was resolved, the rules and where notifications go",
+    "bell_one": "Alerts, {{count}} new",
+    "bell_other": "Alerts, {{count}} new",
+    "bellNone": "Alerts, none new",
+    "bellLoading": "Alerts, loading…",
+    "bellFailed": "Alerts could not be loaded",
+    "popover": "Alerts that are not resolved",
+    "noOpen": "Nothing needs attention",
+    "all": "All alerts",
+    "tab": {
+      "open": "Open",
+      "history": "History",
+      "rules": "Rules",
+      "channels": "Channels"
+    },
+    "col": {
+      "severity": "Severity",
+      "alert": "Alert",
+      "server": "Server",
+      "since": "Since",
+      "state": "State",
+      "opened": "Opened",
+      "resolved": "Resolved",
+      "lasted": "Lasted",
+      "rule": "Rule",
+      "delay": "Notify after",
+      "channels": "Channels",
+      "enabled": "Notifies",
+      "when": "When"
+    },
+    "severity": {
+      "critical": "Critical",
+      "warning": "Warning",
+      "info": "Info"
+    },
+    "status": {
+      "open": "Open",
+      "acknowledged": "Acknowledged",
+      "resolved": "Resolved"
+    },
+    "acknowledge": "Acknowledge",
+    "acknowledgeName": "Acknowledge: {{title}}",
+    "acknowledged": "Acknowledged",
+    "acknowledgedBy": "Acknowledged by {{name}}",
+    "acknowledgedToast": "Acknowledged: {{title}}",
+    "resolve": "Resolve",
+    "resolveName": "Resolve: {{title}}",
+    "resolveTitle": "Resolve the alert by hand?",
+    "resolveText": "It closes now. If the problem lasts, the panel opens a new alert.",
+    "resolvedToast": "Resolved: {{title}}",
+    "noHistory": "No alert was resolved yet",
+    "showMore": "Show more",
+    "resolvedCount_one": "{{count}} resolved",
+    "resolvedCount_other": "{{count}} resolved",
+    "rulesNote": "what raises an alert, and when it is sent",
+    "noRules": "No rules yet",
+    "rule": {
+      "agent_offline": {
+        "name": "Agent offline",
+        "threshold": "No heartbeat for 30 seconds"
+      },
+      "host_cpu_high": {
+        "name": "High CPU load",
+        "threshold": "CPU over {{percent}} % for {{minutes}}"
+      },
+      "host_disk_full": {
+        "name": "Disk filling up",
+        "threshold": "A disk over {{percent}} %, critical from {{critical}} %"
+      },
+      "container_restart_loop": {
+        "name": "Restart loop",
+        "threshold": "{{restarts}} within {{minutes}}"
+      },
+      "certificate_expiring": {
+        "name": "Certificate expiring",
+        "threshold": "Less than {{days}} left, critical under {{critical}}",
+        "thresholdNoCritical": "Less than {{days}} left"
+      },
+      "certificate_failed": {
+        "name": "Renewal failed",
+        "threshold": "Every failed attempt to issue or renew a certificate"
+      },
+      "backup_failed": {
+        "name": "Backup failed or skipped",
+        "threshold": "A run failed or was skipped, or old snapshots are not removed"
+      },
+      "dns_provider_failed": {
+        "name": "DNS provider error",
+        "threshold": "A provider or a managed zone reports an error"
+      },
+      "other": {
+        "name": "Everything else",
+        "threshold": "The audit log's integrity, the panel's backup, restore tests, notifications and the rest"
+      }
+    },
+    "unit": {
+      "minutes_one": "{{count}} minute",
+      "minutes_other": "{{count}} minutes",
+      "days_one": "{{count}} day",
+      "days_other": "{{count}} days",
+      "restarts_one": "{{count}} restart",
+      "restarts_other": "{{count}} restarts"
+    },
+    "delayNone": "at once",
+    "on": "On",
+    "off": "Off",
+    "ruleEnabled": "{{name}} notifies",
+    "ruleOn": "{{name}} notifies again",
+    "ruleOff": "{{name}} no longer notifies",
+    "ruleSaved": "{{name}} saved",
+    "editRule": "Edit {{name}}",
+    "noChannel": "No channel",
+    "channelCount_one": "{{count}} channel",
+    "channelCount_other": "{{count}} channels",
+    "range": "A whole number from {{min}} to {{max}}",
+    "param": {
+      "host_cpu_high": {
+        "percent": "CPU over (%)",
+        "minutes": "For (minutes)"
+      },
+      "host_disk_full": {
+        "percent": "Warning from (%)",
+        "critical_percent": "Critical from (%)"
+      },
+      "container_restart_loop": {
+        "restarts": "Restarts",
+        "minutes": "Within (minutes)"
+      },
+      "certificate_expiring": {
+        "days": "Warn with days left",
+        "critical_days": "Critical with days left (0: never)"
+      }
+    },
+    "notifyAfter": "Notify after (minutes)",
+    "notifyAfterNote": "How long an alert stays open before it is sent; 0 sends it at once. An alert resolved by then is never sent.",
+    "chooseChannels": "Choose the channels to send it to",
+    "noChannels": "There is no channel yet.",
+    "addChannel": "Add a channel",
+    "channelOff": "Off",
+    "channelsNote": "where the alerts are sent",
+    "noChannelsTitle": "No channel yet",
+    "noChannelsText": "Add an e-mail, ntfy, Gotify or webhook channel, and the alerts reach you wherever you are.",
+    "kind": {
+      "email": {
+        "name": "E-mail",
+        "note": "Through the panel's outgoing mail"
+      },
+      "ntfy": {
+        "name": "ntfy",
+        "note": "A push to your phone through an ntfy server"
+      },
+      "gotify": {
+        "name": "Gotify",
+        "note": "Your own Gotify server"
+      },
+      "webhook": {
+        "name": "Webhook",
+        "note": "A signed JSON POST to your URL"
+      }
+    },
+    "channelStatus": {
+      "unknown": "Not tried yet",
+      "ok": "Works",
+      "error": "Failing"
+    },
+    "minSeverity": {
+      "info": "Everything, info too",
+      "warning": "Warnings and critical",
+      "critical": "Critical only"
+    },
+    "quietFact": "Quiet {{from}}–{{to}} ({{zone}})",
+    "noResolved": "Not told of the resolved",
+    "privateFact": "Private addresses allowed",
+    "lastSent": "Last sent {{when}}",
+    "neverSent": "Nothing sent yet",
+    "test": "Send a test message",
+    "testName": "Send a test message through {{name}}",
+    "testOk": "{{name}}: the test message was sent",
+    "testFailed": "{{name}}: the test failed – {{error}}",
+    "editChannel": "Edit {{name}}",
+    "removeChannel": "Remove {{name}}",
+    "removeTitle": "Remove the channel {{name}}?",
+    "removeText": "The rules stop sending to it, and its record of deliveries goes with it.",
+    "channelRemoved": "The channel {{name}} was removed",
+    "channelAdded": "The channel {{name}} was added",
+    "channelSaved": "The channel {{name}} was saved",
+    "deliveries": "Recent deliveries",
+    "deliveriesOf": "Deliveries through {{name}}",
+    "noDeliveries": "Nothing was sent through this channel yet.",
+    "event": {
+      "opened": "Opened",
+      "escalated": "Became critical",
+      "resolved": "Resolved"
+    },
+    "delivery": {
+      "pending": "Waiting",
+      "sending": "Sending",
+      "sent": "Sent",
+      "failed": "Failed",
+      "skipped": "Skipped",
+      "uncertain": "Uncertain"
+    },
+    "reason": {
+      "acknowledged": "acknowledged before it was sent",
+      "resolved_before_sent": "resolved before it was sent",
+      "rule_disabled": "the rule does not notify",
+      "channel_disabled": "the channel is off",
+      "panel_stopped": "the panel stopped while it was sent: it may have arrived"
+    },
+    "relayMissing": "Outgoing mail is not set up yet:",
+    "relayOk": "Sent through {{host}} as {{from}}",
+    "secretTitle": "The secret of {{name}}",
+    "secretNote": "Copy it now: the panel shows it this once. Your receiver checks X-PocketCloud-Signature with it.",
+    "done": "Done",
+    "rotate": "New secret",
+    "rotateTitle": "Make a new secret for {{name}}?",
+    "rotateText": "The old one stops working at once: put the new one in your receiver.",
+    "field": {
+      "required": "Fill this in.",
+      "tooLong": "At most {{max}} characters.",
+      "tooMany": "At most {{max}} addresses.",
+      "address": "Each recipient needs to be an e-mail address.",
+      "url": "Enter a whole address, as https://ntfy.example.org.",
+      "http": "Plain http only on your own network: use https, or allow private addresses below.",
+      "topicShape": "Letters, digits, - and _ only, at most 64.",
+      "tokenOrUser": "A token, or a user and a password: not both.",
+      "token": "A token has no spaces.",
+      "quietBoth": "Quiet hours need a start and an end.",
+      "kept": "Saved; leave empty to keep",
+      "kind": "Kind of channel",
+      "to": "Recipients",
+      "toNote": "Up to {{max}} addresses, separated by commas.",
+      "url_ntfy": "ntfy server",
+      "url_gotify": "Gotify server",
+      "url_webhook": "URL",
+      "urlExample_ntfy": "https://ntfy.sh",
+      "urlExample_gotify": "https://gotify.example.org",
+      "urlExample_webhook": "https://example.org/hooks/pocketcloud",
+      "topic": "Topic",
+      "ntfyToken": "Access token (optional)",
+      "username": "User (optional)",
+      "password": "Password",
+      "ntfyAuthNote": "For a protected topic: a token, or a user and a password.",
+      "gotifyToken": "Application token",
+      "webhookNote": "The panel makes the secret it signs with and shows it once you save.",
+      "minSeverity": "Send",
+      "quiet": "Quiet hours",
+      "quietFrom": "From",
+      "quietTo": "To",
+      "quietZone": "Time zone",
+      "quietNote": "Critical alerts are sent even during quiet hours.",
+      "sendResolved": "Also say when an alert is resolved",
+      "enabled": "Send through this channel",
+      "allowPrivate": "Allow private addresses",
+      "allowPrivateNote": "Only for services on your own network, such as Gotify at 192.168.1.10.",
+      "allRules": "Use for all rules"
     }
   }
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import i18n from "../i18n";
-import { alertLink, alertText, backupAlertRules } from "./events";
+import { alertHref, alertLink, alertText, backupAlertRules, hostSubject } from "./events";
 import type { Alert } from "./types";
 
 const alert = {
@@ -174,5 +174,109 @@ describe("the certificates' alerts (#33)", () => {
     expect(alertText(cs, { ...expiring, rule: "backup_restore" }, { name: "nas" })).toBe(
       "nas: obnova ze zálohy potřebuje pozornost",
     );
+  });
+});
+
+describe("the alerts of a server's metrics and of the channels (#34)", () => {
+  const cpu = {
+    ...alert,
+    rule: "host_cpu_high",
+    target: "h1",
+    data: { percent: 94, threshold: 90, minutes: 10, top_container: "n8n-worker" },
+  } as Alert;
+  const disk = {
+    ...alert,
+    rule: "host_disk_full",
+    target: "h1:/srv",
+    data: { mount: "/srv", percent: 91, threshold: 85, critical_percent: 95 },
+  } as Alert;
+  const loop = {
+    ...alert,
+    rule: "container_restart_loop",
+    target: "h1:web",
+    data: { container: "web", restarts: 4, minutes: 10 },
+  } as Alert;
+  const channel = {
+    ...alert,
+    rule: "notification_failed",
+    target: "ch1",
+    host: "",
+    message: "Could not notify via Telefon.",
+  } as Alert;
+
+  it("say the facts of their data in the UI's language", () => {
+    const en = i18n.getFixedT("en");
+    const cs = i18n.getFixedT("cs");
+    expect(alertText(cs, cpu, { name: "nas" })).toBe("nas: CPU nad 90 % už 10 min");
+    expect(alertText(en, cpu, { name: "nas" })).toBe("nas: CPU over 90 % for 10 min");
+    expect(alertText(cs, disk, { name: "nas" })).toBe("nas: disk /srv je plný na 91 %");
+    expect(alertText(en, disk, { name: "nas" })).toBe("nas: /srv is 91 % full");
+    expect(alertText(cs, loop, { name: "nas" })).toBe("nas: kontejner web se pořád restartuje");
+    expect(alertText(en, loop, { name: "nas" })).toBe("nas: web keeps restarting");
+  });
+
+  it("take no fact for a name or the subject's own, nor an option of the lookup", () => {
+    const cs = i18n.getFixedT("cs");
+    const odd = {
+      ...cpu,
+      data: {
+        ...cpu.data,
+        // the subject names the server, whatever the data says
+        name: "jiný",
+        // these would change how the title is looked up, or are no plain value
+        lng: "en",
+        context: "male",
+        ns: "other",
+        defaultValue: "x",
+        Threshold: 1,
+        nested: { a: 1 },
+        list: [1],
+        missing: null,
+      },
+    } as unknown as Alert;
+    expect(alertText(cs, odd, { name: "nas" })).toBe("nas: CPU nad 90 % už 10 min");
+  });
+
+  it("name no server they hold not, nor the key of a mount or a container", () => {
+    const cs = i18n.getFixedT("cs");
+    expect(alertText(cs, cpu, hostSubject(cpu, undefined))).toBe(
+      "CPU jednoho ze serverů je nad 90 % už 10 min",
+    );
+    expect(alertText(cs, disk, hostSubject(disk, undefined))).toBe(
+      "Disk /srv jednoho ze serverů je plný na 91 %",
+    );
+    expect(alertText(cs, loop, hostSubject(loop, undefined))).toBe(
+      "Kontejner web se pořád restartuje",
+    );
+    expect(alertText(cs, disk, hostSubject(disk, "nas"))).toBe("nas: disk /srv je plný na 91 %");
+    // a channel's alert names none, as no page holds the channels' names
+    expect(alertText(cs, channel, hostSubject(channel, undefined))).toBe(
+      "Upozornění přes jeden z kanálů se nedaří poslat",
+    );
+    expect(alertText(i18n.getFixedT("en"), channel, hostSubject(channel, undefined))).toBe(
+      "Notifications through a channel fail",
+    );
+    // as before: a server without its name says its id, a repository none
+    expect(hostSubject({ ...alert, rule: "agent_offline" }, undefined)).toBeUndefined();
+    expect(hostSubject({ ...alert, rule: "backup_check_failed" }, "nas")).toEqual({
+      rule: "unnamed.backup_check_failed",
+    });
+  });
+
+  it("link a restarting container to its server's containers, and a failing channel to the channels", () => {
+    expect(alertLink(loop)).toBe("/servers/h1/containers");
+    expect(alertLink({ ...loop, host: "" })).toBeNull();
+    expect(alertLink(cpu)).toBe("/servers/h1");
+    expect(alertLink(disk)).toBe("/servers/h1");
+    expect(alertLink(channel)).toBe("/alerts/channels");
+  });
+
+  it("link by the role: the channels for admins only, the audit log for those who read it", () => {
+    expect(alertHref(channel, { audit: true, admin: true })).toBe("/alerts/channels");
+    expect(alertHref(channel, { audit: true, admin: false })).toBe("/alerts");
+    const audit = { ...alert, rule: "audit_integrity", target: "panel", host: "" };
+    expect(alertHref(audit, { audit: true, admin: false })).toBe("/audit");
+    expect(alertHref(audit, { audit: false, admin: false })).toBeNull();
+    expect(alertHref(loop, { audit: false, admin: false })).toBe("/servers/h1/containers");
   });
 });
