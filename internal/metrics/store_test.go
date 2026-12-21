@@ -250,6 +250,52 @@ func TestRetentionRemovesWhatIsTooOld(t *testing.T) {
 	}
 }
 
+func TestTheRestartLedgerIsKeptForADay(t *testing.T) {
+	store, _ := open(t)
+
+	clock := start
+	store.Now = func() time.Time { return clock }
+
+	for _, at := range []time.Time{start, start.Add(time.Hour), start.Add(KeepRestarts)} {
+		if err := store.NoteRestarts("h1", "web", 1, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func() int {
+		t.Helper()
+		var n int
+		if err := store.db.QueryRow(`SELECT COUNT(*) FROM restarts`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// a day after the first note, it is still kept
+	clock = start.Add(KeepRestarts)
+	if err := store.Rollup(); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 3 {
+		t.Fatalf("after a day: %d notes, want 3", n)
+	}
+
+	// past a day it goes, the newer ones stay
+	clock = start.Add(KeepRestarts + time.Minute)
+	if err := store.Rollup(); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 2 {
+		t.Errorf("past a day: %d notes, want 2", n)
+	}
+	restarts, err := store.RestartsSince("h1", start, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restarts["web"] != 2 {
+		t.Errorf("restarts left: %v", restarts)
+	}
+}
+
 func TestLatestValues(t *testing.T) {
 	store, _ := open(t)
 
@@ -320,9 +366,25 @@ func TestDeleteHostRemovesItsHistory(t *testing.T) {
 	if err := store.Write("h2", []*agentv1.MetricSample{hostSample(start, 20, 1<<30)}); err != nil {
 		t.Fatal(err)
 	}
+	for _, host := range []string{"h1", "h2"} {
+		if err := store.NoteRestarts(host, "web", 3, start); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	if err := store.DeleteHost("h1"); err != nil {
 		t.Fatal(err)
+	}
+
+	// its restart ledger goes with it, another host's stays
+	for host, want := range map[string]int{"h1": 0, "h2": 3} {
+		restarts, err := store.RestartsSince(host, start.Add(-time.Hour), start.Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if restarts["web"] != want {
+			t.Errorf("%s's restarts after deleting h1: %v, want %d", host, restarts, want)
+		}
 	}
 
 	gone, err := store.HostRange("h1", Windows["1h"])
