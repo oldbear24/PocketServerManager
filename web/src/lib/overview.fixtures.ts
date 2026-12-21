@@ -1,8 +1,9 @@
 // The Overview's design as records (#33): seven servers, rpi-garaz offline
-// for 14 minutes, 42 containers, 11 stacks, four open alerts, the command
-// queue, five sites with their domains, certificates and deployments, and
-// five backup jobs whose runs give 11 of 12 in the last 24 hours, nas/photos
-// failed at 03:00. Only tests import it.
+// for 14 minutes, 42 containers, 11 stacks, five open alerts in the order
+// Needs attention lists them (vps-wedos' high CPU of #34 among them), the
+// command queue, five sites with their domains, certificates and
+// deployments, and five backup jobs whose runs give 11 of 12 in the last 24
+// hours, nas/photos failed at 03:00. Only tests import it.
 import type { BackupJob, BackupRun } from "./backupJobs";
 import type { BackupTarget } from "./backups";
 import type { DnsProvider } from "./dns";
@@ -178,6 +179,18 @@ export const alerts: Alert[] = [
     first_seen: pbDate(Date.parse("2026-10-16T01:00:50Z")),
     last_seen: pbDate(Date.parse("2026-10-16T01:00:50Z")),
     message: "The backup of photos to backup-node failed.",
+  }),
+  // the design's load: vps-wedos at 93 %, n8n-worker taking the most (#34)
+  rec<Alert>("alerts", "a5", {
+    rule: "host_cpu_high",
+    target: "h4",
+    host: "h4",
+    severity: "warning",
+    status: "open",
+    first_seen: pbDate(now - 25 * minute),
+    last_seen: pbDate(now - minute / 2),
+    message: "vps-wedos: CPU over 90 % for 10 minutes (94 %).",
+    data: { percent: 94, threshold: 90, minutes: 10, top_container: "n8n-worker" },
   }),
   rec<Alert>("alerts", "a3", {
     rule: "certificate_expiring",

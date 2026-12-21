@@ -31,7 +31,7 @@ import {
 } from "./certificates";
 import type { DnsProvider } from "./dns";
 import type { Certificate, Domain } from "./edge";
-import { alertLink, alertText, type AlertSubject } from "./events";
+import { alertHref, alertText, hostAlertRules, type AlertSubject } from "./events";
 import { formatBytes, formatDuration, formatHour, formatRelative, parseDate } from "./format";
 import type { HostSummary } from "./hosts";
 import { pb } from "./pb";
@@ -862,6 +862,8 @@ export type AttentionContext = {
   reasons: Map<string, string>;
   /** an operator may open the audit log */
   canAudit: boolean;
+  /** an admin may open the notification channels (#34) */
+  canAdmin?: boolean;
 };
 
 export type AttentionItem = {
@@ -870,6 +872,10 @@ export type AttentionItem = {
   title: string;
   detail: string;
   link: string | null;
+  /** open, or acknowledged by someone (#34) */
+  status: Alert["status"];
+  /** who acknowledged it */
+  acknowledgedBy: string;
 };
 
 const severityRank: Record<Alert["severity"], number> = { critical: 0, warning: 1, info: 2 };
@@ -926,8 +932,21 @@ function subjectOf(
       const provider = ctx.providers.get(alert.target);
       return provider ? { name: provider.name } : unnamed;
     }
+    // the page reads no channels: a viewer may not
+    case "notification_failed":
+      return unnamed;
+  }
+  // a server's own alert names no record but its server (#34)
+  if (!fallback && hostAlertRules.includes(alert.rule)) {
+    return unnamed;
   }
   return fallback;
+}
+
+/** A fact of an alert's data (#34), as a string or a whole number. */
+function fact(alert: Alert, key: string): string | number | undefined {
+  const value = alert.data?.[key];
+  return typeof value === "string" || typeof value === "number" ? value : undefined;
 }
 
 /** The line under an alert's title: what the page knows of it, else when
@@ -982,6 +1001,25 @@ function detailOf(alert: Alert, ctx: AttentionContext, now: number, t: TFunction
       const error = ctx.providers.get(alert.target)?.last_error;
       return error ? shortError(error) : since;
     }
+    // the container that takes the most of the server's CPU (#34)
+    case "host_cpu_high": {
+      const container = fact(alert, "top_container");
+      return container ? t("overview.cpuTop", { container }) : since;
+    }
+    case "host_disk_full": {
+      const percent = fact(alert, "percent");
+      const threshold = fact(alert, "threshold");
+      return percent !== undefined && threshold !== undefined
+        ? t("overview.diskUsed", { percent, threshold })
+        : since;
+    }
+    case "container_restart_loop": {
+      const restarts = fact(alert, "restarts");
+      const minutes = fact(alert, "minutes");
+      return typeof restarts === "number" && minutes !== undefined
+        ? t("overview.restarts", { count: restarts, minutes })
+        : since;
+    }
   }
   return since;
 }
@@ -989,7 +1027,8 @@ function detailOf(alert: Alert, ctx: AttentionContext, now: number, t: TFunction
 /** Needs attention: every open alert, critical first, then warnings, then
  * notes, each the newest first; each named by its subject, with what the
  * page knows of it, and a link to where it is fixed. The audit log's
- * integrity links to the log for those who may read it. */
+ * integrity links to the log for those who may read it, and a channel that
+ * fails to its channels for admins, to the alerts for others (#34). */
 export function attentionItems(
   alerts: Alert[],
   ctx: AttentionContext,
@@ -1007,7 +1046,9 @@ export function attentionItems(
       tone: alert.severity === "critical" ? "err" : alert.severity === "warning" ? "warn" : "info",
       title: alertText(t, alert, subjectOf(alert, ctx, now, t)),
       detail: detailOf(alert, ctx, now, t),
-      link: alert.rule === "audit_integrity" ? (ctx.canAudit ? "/audit" : null) : alertLink(alert),
+      link: alertHref(alert, { audit: ctx.canAudit, admin: Boolean(ctx.canAdmin) }),
+      status: alert.status,
+      acknowledgedBy: alert.status === "acknowledged" ? (alert.acknowledged_label ?? "") : "",
     }));
 }
 

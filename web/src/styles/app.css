@@ -4150,6 +4150,21 @@ a.list-link:hover {
   font-size: 13px;
 }
 
+/* Needs attention: an alert's link, then its acknowledgement */
+.attention-item {
+  display: flex;
+  align-items: center;
+}
+
+.attention-item > .list-link {
+  flex: 1;
+}
+
+.attention-side {
+  flex: none;
+  padding-right: 14px;
+}
+
 .alert-actions {
   margin-top: 0;
   flex-wrap: nowrap;

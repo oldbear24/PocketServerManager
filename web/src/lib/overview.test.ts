@@ -936,6 +936,8 @@ describe("needs attention", () => {
         title: "rpi-garaz: agent bez spojení",
         detail: "Poslední heartbeat 12:10 · spojení bylo uzavřeno",
         link: "/servers/h7",
+        status: "open",
+        acknowledgedBy: "",
       },
       {
         id: "a2",
@@ -943,6 +945,17 @@ describe("needs attention", () => {
         title: "Záloha nas/photos selhala",
         detail: "repository is already locked",
         link: "/backups?job=j3&target=t3",
+        status: "open",
+        acknowledgedBy: "",
+      },
+      {
+        id: "a5",
+        tone: "warn",
+        title: "vps-wedos: CPU nad 90 % už 10 min",
+        detail: "Nejvíc bere kontejner n8n-worker",
+        link: "/servers/h4",
+        status: "open",
+        acknowledgedBy: "",
       },
       {
         id: "a3",
@@ -950,6 +963,8 @@ describe("needs attention", () => {
         title: "Certifikát shop.example.org vyprší za 12 dní",
         detail: "Auto-obnova selhala 2× – DNS-01 timeout (WEDOS API)",
         link: "/domains?certificate=c3",
+        status: "open",
+        acknowledgedBy: "",
       },
       {
         id: "a4",
@@ -957,6 +972,8 @@ describe("needs attention", () => {
         title: "DNS poskytovatel WEDOS hlásí chybu",
         detail: "WAPI answered 2051: access not allowed from this IP",
         link: "/domains?provider=p1",
+        status: "open",
+        acknowledgedBy: "",
       },
     ]);
     const en = await lang("en");
@@ -965,6 +982,7 @@ describe("needs attention", () => {
     ).toEqual([
       ["rpi-garaz: the agent is not connected", "Last heartbeat 12:10 · the connection was closed"],
       ["Backup nas/photos failed", "repository is already locked"],
+      ["vps-wedos: CPU over 90 % for 10 min", "n8n-worker takes the most"],
       [
         "The certificate shop.example.org expires in 12 days",
         "Automatic renewal failed 2× – DNS-01 timeout (WEDOS API)",
@@ -1168,17 +1186,164 @@ describe("needs attention", () => {
       "certificate_expiring",
       "dns_provider_failed",
       "backup_restore",
+      // #34's, with the facts of their data
+      "host_cpu_high",
+      "host_disk_full",
+      "container_restart_loop",
+      "notification_failed",
     ];
+    const data = {
+      percent: 91,
+      threshold: 90,
+      minutes: 10,
+      top_container: "web",
+      mount: "/srv",
+      container: "web",
+      restarts: 4,
+    };
     const items = attentionItems(
-      rules.map((rule) => alert(rule, { target: "x", host: "h1" })),
+      rules.map((rule) => alert(rule, { target: "x", host: "h1", data })),
       context(),
       now,
       cs,
     );
     for (const item of items) {
-      expect(item.title).not.toMatch(/stored|the |is |was /);
+      expect(item.title).not.toMatch(/stored|the |is |was |\{\{/);
     }
     expect(items).toHaveLength(rules.length);
+  });
+});
+
+describe("needs attention of #34's rules", () => {
+  const cpu = (fields: Partial<Alert> = {}) =>
+    alert("host_cpu_high", {
+      target: "h4",
+      host: "h4",
+      data: { percent: 94, threshold: 90, minutes: 10, top_container: "n8n-worker" },
+      ...fields,
+    });
+  const disk = (fields: Partial<Alert> = {}) =>
+    alert("host_disk_full", {
+      target: "h3:/srv",
+      host: "h3",
+      severity: "critical",
+      data: { mount: "/srv", percent: 96, threshold: 85 },
+      ...fields,
+    });
+  const loop = (fields: Partial<Alert> = {}) =>
+    alert("container_restart_loop", {
+      target: "h2:immich-server",
+      host: "h2",
+      data: { container: "immich-server", restarts: 3, minutes: 10 },
+      ...fields,
+    });
+
+  it("say a server's CPU, a disk's usage and a container's restarts, with their details", async () => {
+    const cs = await lang("cs");
+    const en = await lang("en");
+    const said = (t: TFunction, a: Alert) => {
+      const item = attentionItems([a], context(), now, t)[0];
+      return [item.title, item.detail, item.link];
+    };
+    expect(said(cs, cpu())).toEqual([
+      "vps-wedos: CPU nad 90 % už 10 min",
+      "Nejvíc bere kontejner n8n-worker",
+      "/servers/h4",
+    ]);
+    expect(said(en, cpu())).toEqual([
+      "vps-wedos: CPU over 90 % for 10 min",
+      "n8n-worker takes the most",
+      "/servers/h4",
+    ]);
+    expect(said(cs, disk())).toEqual([
+      "nas: disk /srv je plný na 96 %",
+      "Zaplněno 96 %, limit je 85 %",
+      "/servers/h3",
+    ]);
+    expect(said(en, disk())).toEqual([
+      "nas: /srv is 96 % full",
+      "96 % used, the limit is 85 %",
+      "/servers/h3",
+    ]);
+    expect(said(cs, loop())).toEqual([
+      "pve-01: kontejner immich-server se pořád restartuje",
+      "3 restarty za 10 min",
+      "/servers/h2/containers",
+    ]);
+    expect(said(en, loop())).toEqual([
+      "pve-01: immich-server keeps restarting",
+      "3 restarts in 10 min",
+      "/servers/h2/containers",
+    ]);
+  });
+
+  it("say each plural of the restarts in Czech", async () => {
+    const cs = await lang("cs");
+    const detail = (restarts: number) =>
+      attentionItems(
+        [loop({ data: { container: "a", restarts, minutes: 5 } })],
+        context(),
+        now,
+        cs,
+      )[0].detail;
+    expect([1, 3, 5, 21].map(detail)).toEqual([
+      "1 restart za 5 min",
+      "3 restarty za 5 min",
+      "5 restartů za 5 min",
+      "21 restartů za 5 min",
+    ]);
+  });
+
+  it("name no key of a mount or a container, and fall back to when it was opened without facts", async () => {
+    const cs = await lang("cs");
+    const item = (a: Alert) => attentionItems([a], context(), now, cs)[0];
+    // a server the page does not hold
+    expect(item(disk({ host: "h9", target: "h9:/srv" })).title).toBe(
+      "Disk /srv jednoho ze serverů je plný na 96 %",
+    );
+    expect(item(loop({ host: "h9", target: "h9:web" })).title).toBe(
+      "Kontejner immich-server se pořád restartuje",
+    );
+    expect(item(cpu({ host: "h9", target: "h9" })).title).toBe(
+      "CPU jednoho ze serverů je nad 90 % už 10 min",
+    );
+    for (const a of [cpu({ data: {} }), disk({ data: null }), loop({ data: {} })]) {
+      expect(item(a).detail).toBe("otevřeno před 2 h");
+    }
+  });
+
+  it("send a failing channel's alert to the channels for admins, to the alerts for others", async () => {
+    const cs = await lang("cs");
+    const failed = alert("notification_failed", { target: "ch1", host: "" });
+    const item = (canAdmin: boolean) => attentionItems([failed], context({ canAdmin }), now, cs)[0];
+    expect(item(true)).toMatchObject({
+      title: "Upozornění přes jeden z kanálů se nedaří poslat",
+      link: "/alerts/channels",
+    });
+    expect(item(false).link).toBe("/alerts");
+  });
+
+  it("say who acknowledged an alert, and that it is", async () => {
+    const cs = await lang("cs");
+    const [open, acknowledged] = attentionItems(
+      [
+        cpu({ id: "c1", last_seen: pbDate(now - minute) }),
+        cpu({
+          id: "c2",
+          status: "acknowledged",
+          acknowledged_label: "jana@example.org",
+          last_seen: pbDate(now - hour),
+        }),
+      ],
+      context(),
+      now,
+      cs,
+    );
+    expect(open).toMatchObject({ status: "open", acknowledgedBy: "" });
+    expect(acknowledged).toMatchObject({
+      status: "acknowledged",
+      acknowledgedBy: "jana@example.org",
+    });
   });
 });
 
