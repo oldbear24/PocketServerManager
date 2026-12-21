@@ -11,11 +11,13 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 
 export type Tone = "ok" | "warn" | "err" | "off" | "info";
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: "default" | "primary" | "danger" | "warning";
+  /** critical: the solid red of what fixes a failure, as Unlock and retry */
+  variant?: "default" | "primary" | "danger" | "warning" | "critical";
   size?: "default" | "small";
 };
 
@@ -102,27 +104,57 @@ export function Card({
   );
 }
 
+/** A figure in a tile. A status figure takes a tone, and then an icon too:
+ * its word and icon say it, the colour only repeats them. With `to` the
+ * whole tile is a link to its page, named by all it says. */
 export function Kpi({
   label,
   hint,
   value,
   note,
+  tone,
+  icon,
+  to,
 }: {
   label: ReactNode;
   hint?: ReactNode;
   value: ReactNode;
   note?: ReactNode;
+  tone?: "ok" | "warn" | "err";
+  icon?: ReactNode;
+  to?: string;
 }) {
-  return (
-    <div className="card kpi">
+  const classes = ["kpi-value"];
+  if (tone) {
+    classes.push(tone);
+  }
+  if (icon) {
+    classes.push("with-icon");
+  }
+  const content = (
+    <>
       <div className="kpi-label">
         <span>{label}</span>
+        {/* a link's name is its text: the space keeps the two words apart,
+            and the flex row of the label shows none */}
+        {hint && " "}
         {hint && <span className="mono faint small">{hint}</span>}
       </div>
-      <div className="kpi-value">{value}</div>
+      <div className={classes.join(" ")}>
+        {icon}
+        {value}
+      </div>
       {note && <div className="kpi-note">{note}</div>}
-    </div>
+    </>
   );
+  if (to) {
+    return (
+      <Link to={to} className="card kpi kpi-link">
+        {content}
+      </Link>
+    );
+  }
+  return <div className="card kpi">{content}</div>;
 }
 
 export function Table({
@@ -142,26 +174,36 @@ export function Table({
   );
 }
 
+/** A meter of a share in per cent. Its fill turns warn and err at their
+ * levels; the figure beside it says the value, and `valueText` can say
+ * what the colour means, as "high usage". On the "ramp" track the part
+ * not filled is a dim step of the fill's own colour, so the state reads
+ * across the whole bar. */
 export function ProgressBar({
   value,
   label,
   warnAt = 80,
   errAt = 90,
+  valueText,
+  track = "neutral",
 }: {
   value: number;
   label: string;
   warnAt?: number;
   errAt?: number;
+  valueText?: string;
+  track?: "neutral" | "ramp";
 }) {
   const level = value >= errAt ? " err" : value >= warnAt ? " warn" : "";
   return (
     <div
-      className={`progress${level}`}
+      className={`progress${track === "ramp" ? " ramp" : ""}${level}`}
       role="progressbar"
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(value)}
+      aria-valuetext={valueText}
     >
       <span style={{ width: `${value}%` }} />
     </div>
@@ -338,6 +380,46 @@ export function Banner({
   );
 }
 
+/** A problem to act on, as the design's failed-backup banner: an icon, a
+ * title, restic's own line in mono, what else is known, and what fixes it.
+ * A labelled section, not an alert: a live region would read it out again
+ * at every realtime update. */
+export function IssueBanner({
+  id,
+  tone,
+  icon,
+  title,
+  detail,
+  meta,
+  actions,
+}: {
+  /** names the section by its title */
+  id: string;
+  tone: "err" | "warn" | "info";
+  icon: ReactNode;
+  title: ReactNode;
+  detail?: ReactNode;
+  meta?: ReactNode;
+  actions?: ReactNode;
+}) {
+  const titleId = `${id}-title`;
+  return (
+    <section className={`issue-banner ${tone}`} aria-labelledby={titleId}>
+      <span className="issue-banner-icon" aria-hidden="true">
+        {icon}
+      </span>
+      <div className="issue-banner-text">
+        <h2 id={titleId} className="issue-banner-title">
+          {title}
+        </h2>
+        {detail && <span className="issue-banner-detail mono">{detail}</span>}
+        {meta && <div className="issue-banner-meta">{meta}</div>}
+      </div>
+      {actions && <div className="issue-banner-actions">{actions}</div>}
+    </section>
+  );
+}
+
 export function Field({
   label,
   htmlFor,
@@ -458,5 +540,68 @@ export function Drawer({
       <div className="drawer-body">{children}</div>
       <div className="dialog-actions">{actions}</div>
     </dialog>
+  );
+}
+
+export type Choice = { value: string; title: string; note: string; disabled?: boolean };
+
+/** A row of cards to pick one from, as radio buttons: the chosen one takes
+ * the focus, and the arrow keys move the choice. */
+export function ChoiceGroup({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: Choice[];
+  onChange: (value: string) => void;
+}) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const enabled = options.flatMap((option, index) => (option.disabled ? [] : [index]));
+  const move = (from: number, step: number) => {
+    const position = enabled.indexOf(from);
+    const next = enabled[(position + step + enabled.length) % enabled.length];
+    onChange(options[next].value);
+    refs.current[next]?.focus();
+  };
+  return (
+    <div
+      className={`choice-grid${options.length > 2 ? " three" : ""}`}
+      role="radiogroup"
+      aria-label={label}
+    >
+      {options.map((option, index) => {
+        const checked = option.value === value;
+        return (
+          <button
+            key={option.value}
+            ref={(element) => {
+              refs.current[index] = element;
+            }}
+            type="button"
+            role="radio"
+            aria-checked={checked}
+            tabIndex={checked ? 0 : -1}
+            disabled={option.disabled}
+            className={`choice${checked ? " active" : ""}`}
+            onClick={() => onChange(option.value)}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+                event.preventDefault();
+                move(index, 1);
+              } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+                event.preventDefault();
+                move(index, -1);
+              }
+            }}
+          >
+            <span className="choice-title">{option.title}</span>
+            <span className="choice-note">{option.note}</span>
+          </button>
+        );
+      })}
+    </div>
   );
 }

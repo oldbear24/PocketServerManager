@@ -54,6 +54,7 @@ const (
 var backupCommandTypes = []string{
 	"backup.init", "backup.run", "backup.restore", "backup.snapshots",
 	"backup.browse", "backup.check", "backup.unlock", "backup.forget",
+	"backup.dump", "backup.restore_test",
 }
 
 // targetSecrets is what restic needs of a target.
@@ -397,13 +398,38 @@ func (p *Panel) handleRefreshTarget(e *core.RequestEvent) error {
 }
 
 // handleRemoveTarget forgets a target. Its repository stays where it is, but
-// PocketCloud forgets its password with it.
+// PocketCloud forgets its password with it. A target that jobs back up to is
+// taken out of them first.
 func (p *Panel) handleRemoveTarget(e *core.RequestEvent) error {
 	target, err := e.App.FindRecordById(schema.BackupTargets, e.Request.PathValue("id"))
 	if err != nil {
 		return e.NotFoundError("The target does not exist.", err)
 	}
-	// backup jobs (#29) will be counted here: a target they use stays
+	// a restore from it reads it with its secrets, and goes with it
+	if p.restoreOpenFor("target={:target}", dbx.Params{"target": target.Id}) {
+		return e.Error(http.StatusConflict, restoreUnderWayMessage, nil)
+	}
+	// a check of it reads it with its secrets, and its record goes with it
+	// (#31)
+	if checkOpenIn(e.App, target.Id) {
+		return e.Error(http.StatusConflict, "An integrity check of it is under way: stop it first, or wait.", nil)
+	}
+	// a target that jobs back up to stays: they would fail at every run
+	jobs, err := e.App.FindRecordsByFilter(schema.BackupJobs, "targets ~ {:target}", "name", 0, 0, dbx.Params{"target": target.Id})
+	if err != nil {
+		return e.InternalServerError("", err)
+	}
+	if len(jobs) > 0 {
+		names := make([]string, 0, len(jobs))
+		for _, job := range jobs {
+			names = append(names, job.GetString("name"))
+		}
+		subject := "The jobs " + strings.Join(names, ", ") + " back"
+		if len(names) == 1 {
+			subject = "The job " + names[0] + " backs"
+		}
+		return e.Error(http.StatusConflict, subject+" up to this target: take it out of them first.", nil)
+	}
 	if err := e.App.DeleteWithContext(audit.WithActor(e.Request.Context(), audit.ActorFromRequest(e)), target); err != nil {
 		return e.BadRequestError("The target could not be removed: "+err.Error(), nil)
 	}
@@ -414,6 +440,22 @@ func (p *Panel) handleRemoveTarget(e *core.RequestEvent) error {
 // targets: they would lose the only way to their repositories. They move to
 // another server first, or are removed.
 func (p *Panel) keepTargetsServer(e *core.RecordRequestEvent) error {
+	// a restore on it, from a target it reaches, or of one of its jobs, goes
+	// with it (#30): its jobs, and their restores, are removed with it,
+	// wherever a restore of theirs runs
+	if p.restoreOpenFor("host={:host} || target.host={:host} || job.host={:host}", dbx.Params{"host": e.Record.Id}) {
+		return e.Error(http.StatusConflict, restoreUnderWayMessage, nil)
+	}
+	// the panel's job would go with its carrier, and its history with it
+	// (#32): it moves to another server first
+	carried, err := e.App.FindRecordsByFilter(schema.BackupJobs, "source_kind={:panel} && host={:host}", "", 1, 0,
+		dbx.Params{"panel": schema.SourcePanel, "host": e.Record.Id})
+	if err != nil {
+		return e.InternalServerError("", err)
+	}
+	if len(carried) > 0 {
+		return e.BadRequestError(fmt.Sprintf("The server %s uploads the panel's backup: choose another server for that job first.", e.Record.GetString("name")), nil)
+	}
 	targets, err := e.App.FindRecordsByFilter(schema.BackupTargets, "host={:host}", "name", 0, 0, dbx.Params{"host": e.Record.Id})
 	if err != nil || len(targets) == 0 {
 		return e.Next()
@@ -726,7 +768,11 @@ func targetFingerprint(target *core.Record) string {
 
 // enrichBackup completes a backup command with its target's repository as it
 // is delivered: its URL, the password, the storage's credentials and options,
-// an SFTP key and host key, a local target's directory.
+// an SFTP key and host key, a local target's directory. A backup.run goes to
+// its job's server, which need not be the one that checks the target; a
+// restore or a download to the server its record names, once the command
+// is checked against the record; a listing to the target's server or the
+// job's (#30).
 func (p *Panel) enrichBackup(record *core.Record, command *agentv1.Command) error {
 	repo := backupRepository(command)
 	if repo == nil || repo.GetTargetId() == "" {
@@ -757,11 +803,39 @@ func (p *Panel) enrichBackup(record *core.Record, command *agentv1.Command) erro
 		if err != nil {
 			return errors.New("the backup target is gone")
 		}
-		if target.GetString("host") != record.GetString("host") {
+		switch {
+		case command.GetBackupRun() != nil:
+			// a job's server backs it up, whichever server checks the target
+			if err := p.checkRunDelivery(record, command.GetBackupRun(), target); err != nil {
+				return err
+			}
+		case command.GetBackupRestore() != nil, command.GetBackupDump() != nil:
+			// the server a restore record names, for the command it links
+			if err := p.checkRestoreDelivery(record, command, target); err != nil {
+				return err
+			}
+		case command.GetBackupSnapshots() != nil, command.GetBackupBrowse() != nil:
+			// the target's server, or the server of the job it lists
+			if err := p.checkListDelivery(record, command, target); err != nil {
+				return err
+			}
+		case command.GetBackupRestoreTest() != nil:
+			// the job's server, for the test its row names (#53)
+			if err := p.checkTestDelivery(record, command.GetBackupRestoreTest(), target); err != nil {
+				return err
+			}
+		case target.GetString("host") != record.GetString("host"):
 			return errors.New("the backup target is reached from another server")
 		}
 		if secrets, err = p.targetSecretsOf(target); err != nil {
 			return err
+		}
+		// a database restore or test restores as the database's own user, with
+		// its server's administrator beside it (#53)
+		if database, withUser := databaseOfCommand(command); database != nil {
+			if err := p.completeDatabase(record, database, withUser); err != nil {
+				return err
+			}
 		}
 		if record.GetString("type") == "backup.init" {
 			// a check sent again after a reconnect may still run with what
@@ -799,14 +873,36 @@ func backupRepository(command *agentv1.Command) *agentv1.BackupRepository {
 		return payload.BackupSnapshots.GetRepository()
 	case *agentv1.Command_BackupBrowse:
 		return payload.BackupBrowse.GetRepository()
+	case *agentv1.Command_BackupDump:
+		return payload.BackupDump.GetRepository()
 	case *agentv1.Command_BackupCheck:
 		return payload.BackupCheck.GetRepository()
 	case *agentv1.Command_BackupUnlock:
 		return payload.BackupUnlock.GetRepository()
 	case *agentv1.Command_BackupForget:
 		return payload.BackupForget.GetRepository()
+	case *agentv1.Command_BackupRestoreTest:
+		return payload.BackupRestoreTest.GetRepository()
 	}
 	return nil
+}
+
+// databaseOfCommand is the database a backup command restores into (#53),
+// and whether its user's password goes with it: not for the preview of a
+// restore into a new database, whose user does not exist yet. A restore test
+// without one gets an empty one, which completeDatabase refuses.
+func databaseOfCommand(command *agentv1.Command) (*agentv1.BackupDbRestore, bool) {
+	switch payload := command.GetPayload().(type) {
+	case *agentv1.Command_BackupRestore:
+		database := payload.BackupRestore.GetDatabase()
+		return database, !payload.BackupRestore.GetDryRun() || database.GetMode() != backup.DbRestoreNew
+	case *agentv1.Command_BackupRestoreTest:
+		if payload.BackupRestoreTest.Database == nil {
+			payload.BackupRestoreTest.Database = &agentv1.BackupDbRestore{}
+		}
+		return payload.BackupRestoreTest.GetDatabase(), true
+	}
+	return nil, false
 }
 
 // secretsMissingMessage says what is left of a target whose secrets cannot be

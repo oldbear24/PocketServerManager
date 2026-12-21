@@ -18,6 +18,7 @@ func TestAStartingPanelRefreshesItsEdges(t *testing.T) {
 	t.Cleanup(app.Cleanup)
 
 	// as an older release left it
+	caOfAnEarlierStart(t, app)
 	host := testutil.NewHost(t, app, "edge-1")
 	host.Set("roles", []string{schema.HostRoleDocker, schema.HostRoleEdge})
 	host.Set("capabilities", []string{"edge.apply"})
@@ -29,6 +30,7 @@ func TestAStartingPanelRefreshesItsEdges(t *testing.T) {
 
 	p := New(app, &Config{MasterKey: testutil.MasterKey, GRPCAddr: "127.0.0.1:0"}, testUI)
 	p.Register()
+	t.Cleanup(p.later.stop)
 	testutil.Handler(t, app)
 
 	deadline := time.Now().Add(5 * time.Second)

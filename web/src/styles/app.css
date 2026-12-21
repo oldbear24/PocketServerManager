@@ -398,6 +398,31 @@ code,
   letter-spacing: 0;
 }
 
+/* a status figure: its word and icon in the status's text colour, which
+   only repeats what they say */
+.kpi-value.ok {
+  color: var(--ok-text);
+}
+
+.kpi-value.warn {
+  color: var(--warn-text);
+}
+
+.kpi-value.err {
+  color: var(--err-text);
+}
+
+.kpi-value.with-icon {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kpi-value.with-icon svg {
+  flex: none;
+}
+
 .kpi-note {
   font-size: 12px;
   color: var(--text-2);
@@ -458,6 +483,20 @@ code,
 
 .button.warning:hover:not(:disabled) {
   background: color-mix(in srgb, var(--warn) 88%, white);
+}
+
+/* what fixes a failure, as Unlock and retry of a failed backup (#31) */
+.button.critical {
+  background: var(--err);
+  border-color: var(--err);
+  color: var(--on-err);
+  font-weight: 600;
+}
+
+.button.critical:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--err) 88%, white);
+  border-color: color-mix(in srgb, var(--err) 88%, white);
+  color: var(--on-err);
 }
 
 .button.small {
@@ -783,6 +822,13 @@ code,
   right: 10px;
 }
 
+/* On a phone the first line reaches under the copy button: start below it. */
+@media (max-width: 640px) {
+  .code-block pre {
+    padding-top: 52px;
+  }
+}
+
 /* Timeline / checklist */
 .timeline {
   list-style: none;
@@ -961,6 +1007,109 @@ code,
   border-color: transparent;
 }
 
+/* A problem to act on, as the design's failed-backup banner (#31) */
+.issue-banner {
+  --issue-icon: var(--err);
+  --issue-bg: var(--err-bg);
+  --issue-border: var(--err-border);
+  --issue-title: var(--err-title);
+  --issue-detail: var(--err-detail);
+  --issue-control: var(--err-control);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 14px 18px;
+  border-radius: var(--radius-card);
+  background: var(--issue-bg);
+  border: 1px solid var(--issue-border);
+  min-width: 0;
+}
+
+.issue-banner.warn {
+  --issue-icon: var(--warn);
+  --issue-bg: var(--warn-bg);
+  --issue-border: var(--warn-border);
+  --issue-title: var(--warn-title);
+  --issue-detail: var(--warn-detail);
+  --issue-control: var(--warn-control);
+}
+
+.issue-banner.info {
+  --issue-icon: var(--info);
+  --issue-bg: var(--info-bg);
+  --issue-border: var(--info-border);
+  --issue-title: var(--info-title);
+  --issue-detail: var(--info-detail);
+  --issue-control: var(--info-control);
+}
+
+.issue-banner-icon {
+  display: inline-flex;
+  flex: none;
+  align-self: flex-start;
+  margin-top: 1px;
+  color: var(--issue-icon);
+}
+
+.issue-banner-text {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.issue-banner-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--issue-title);
+  overflow-wrap: anywhere;
+}
+
+.issue-banner-detail {
+  font-size: 12.5px;
+  color: var(--issue-detail);
+  overflow-wrap: anywhere;
+}
+
+.issue-banner-meta {
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--issue-detail);
+  overflow-wrap: anywhere;
+}
+
+.issue-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.issue-banner-actions .button {
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+/* the secondary action, as Show log: an outline in the banner's colour */
+.issue-banner-actions .button:not(.critical, .warning, .primary) {
+  background: transparent;
+  border-color: var(--issue-control);
+  color: var(--issue-title);
+}
+
+.issue-banner-actions .button:not(.critical, .warning, .primary):hover:not(:disabled) {
+  background: var(--issue-control);
+  color: var(--issue-title);
+}
+
+/* the problems of the backups, under their summary (#31) */
+.failure-banners {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
 /* Toasts */
 .toasts {
   position: fixed;
@@ -1010,6 +1159,12 @@ code,
   font-size: 16px;
   font-weight: 600;
   margin-bottom: 8px;
+}
+
+/* a dialog's text, facts and error, spaced apart */
+.dialog-stack {
+  display: grid;
+  gap: 12px;
 }
 
 .dialog-actions {
@@ -2324,18 +2479,6 @@ td .row-actions {
   font-size: 24px;
 }
 
-.site-kpis .kpi-value.ok {
-  color: var(--ok-text);
-}
-
-.site-kpis .kpi-value.warn {
-  color: var(--warn-text);
-}
-
-.site-kpis .kpi-value.err {
-  color: var(--err-text);
-}
-
 .request-bars-plot {
   border-radius: 4px;
 }
@@ -2857,4 +3000,1080 @@ td .row-actions {
 .backup-target-error.pending {
   background: var(--accent-bg);
   color: var(--text-2);
+}
+
+/* a target's integrity checks (#31): their own line under its meta, apart
+   from #28's reachability */
+.backup-target-integrity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.backup-target-integrity-label {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.backup-target-integrity .row-actions {
+  margin-left: auto;
+}
+
+/* the integrity drawer: the check under way, the history, what one found */
+.check-running {
+  display: grid;
+  gap: 8px;
+}
+
+.check-pick {
+  font-size: 13px;
+  color: var(--text);
+  text-align: left;
+}
+
+.check-pick.picked {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.check-findings {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* restic's lines and the repair's pack ids are long words: they wrap
+   anywhere, or they would widen the drawer past a phone's screen */
+.check-errors,
+.check-repair,
+.check-notes {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.check-errors li {
+  color: var(--err-text);
+}
+
+/* Backup jobs (#29), as the design's Jobs card */
+.backup-jobs {
+  min-width: 1000px;
+  font-size: 12.5px;
+}
+
+.backup-jobs th,
+.backup-jobs td {
+  padding-left: 7px;
+  padding-right: 7px;
+}
+
+.backup-jobs td {
+  padding-top: 10px;
+  padding-bottom: 10px;
+  color: var(--text-2);
+}
+
+.backup-jobs th:first-child,
+.backup-jobs td:first-child {
+  padding-left: 18px;
+}
+
+.backup-jobs th:last-child,
+.backup-jobs td:last-child {
+  padding-right: 18px;
+}
+
+.backup-jobs .job-cell {
+  min-width: 190px;
+}
+
+.job-name {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* one line, cut short: a cell's max-width would not hold its column */
+.job-source {
+  max-width: 230px;
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.job-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--warn-text);
+}
+
+.job-removed .job-name,
+.job-removed .job-where,
+.job-removed .job-schedule {
+  opacity: 0.6;
+}
+
+.backup-jobs .job-where {
+  min-width: 170px;
+}
+
+.job-host {
+  color: var(--text);
+}
+
+.backup-jobs .job-schedule {
+  min-width: 130px;
+}
+
+.job-retention {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.backup-jobs .job-last {
+  min-width: 120px;
+}
+
+.run-status.ok {
+  color: var(--ok-text);
+}
+
+.run-status.err {
+  color: var(--err-text);
+}
+
+.run-status.warn {
+  color: var(--warn-text);
+}
+
+.run-status.info {
+  color: var(--accent);
+}
+
+.run-status.off {
+  color: var(--text-3);
+}
+
+.run-detail,
+.run-retry,
+.run-retention {
+  max-width: 170px;
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* a failed run the panel tries again (#31): a warning until none is left */
+.run-retry {
+  color: var(--warn-text);
+}
+
+/* a backup that kept every snapshot: put off is no error, a failure is */
+.run-retention.failed {
+  color: var(--warn-text);
+}
+
+/* a database job's restore test (#53): red only when the backup could not be
+ * restored; the word says it, the colour repeats it */
+.run-test {
+  max-width: 170px;
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.run-test.err {
+  color: var(--err-text);
+}
+
+.run-test.warn {
+  color: var(--warn-text);
+}
+
+/* a server's database jobs in one row, and each of them under it */
+.job-group td {
+  background: var(--surface-2);
+}
+
+.job-grouped td:first-child {
+  padding-left: 34px;
+}
+
+.job-group .row-actions .button {
+  white-space: nowrap;
+}
+
+/* a tile's note in two lines: the integrity checks, then the restore tests */
+.kpi-line {
+  display: block;
+}
+
+/* the restore tests beside the targets: a database per row, its result,
+ * and when, which snapshot, how many tables and how long below (#53) */
+.restore-tests-note {
+  margin: 0;
+  padding-bottom: 0;
+}
+
+.restore-test {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.restore-test-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.restore-test-head .link-button,
+.restore-test-head .mono {
+  overflow-wrap: anywhere;
+}
+
+.restore-test-result {
+  margin-left: auto;
+}
+
+.test-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin: 0;
+  color: var(--text-3);
+}
+
+.test-facts div {
+  display: flex;
+  gap: 4px;
+}
+
+.test-facts dt::after {
+  content: ":";
+}
+
+.test-facts dd {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.restore-test-error {
+  color: var(--warn-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* the backup could not be restored */
+.restore-test-error.failed {
+  color: var(--err-text);
+}
+
+/* a database's Backup cell (#53): its pill links to the job; a failed restore
+ * test says so in a small red line after it */
+.db-backup-cell {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+}
+
+.db-backup-link {
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.db-backup-test {
+  font-size: 12px;
+  color: var(--err-text);
+}
+
+.db-backup-cell .cell-sub {
+  flex-basis: 100%;
+}
+
+/* a temporary database's line in the App column */
+.db-temporary {
+  font-size: 12.5px;
+}
+
+/* a size stays on one line beside the App column's longer lines */
+.db-columns td.num {
+  white-space: nowrap;
+}
+
+/* whether a setting of a database's job follows its server or is its own */
+.follow-switch {
+  display: flex;
+  margin-bottom: -6px;
+}
+
+.follow-switch .segmented {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+/* a server's jobs, on its page: what, how the last run went, when next;
+ * three columns, which a phone shows nearly whole */
+.server-jobs {
+  min-width: 420px;
+  font-size: 12.5px;
+}
+
+.server-jobs th,
+.server-jobs td {
+  padding-left: 7px;
+  padding-right: 7px;
+}
+
+.server-jobs td {
+  padding-top: 10px;
+  padding-bottom: 10px;
+  color: var(--text-2);
+}
+
+.server-jobs th:first-child,
+.server-jobs td:first-child {
+  padding-left: 18px;
+}
+
+.server-jobs th:last-child,
+.server-jobs td:last-child {
+  padding-right: 18px;
+}
+
+.server-jobs .job-cell {
+  min-width: 150px;
+}
+
+/* the page is wider than the Backups page's column */
+.server-jobs .job-source {
+  max-width: min(420px, 40vw);
+}
+
+.server-jobs .run-detail,
+.server-jobs .run-retry,
+.server-jobs .run-retention {
+  max-width: min(260px, 32vw);
+}
+
+.server-jobs .job-next {
+  white-space: nowrap;
+}
+
+/* Run first, where every row has it, then what only some rows have */
+.backup-jobs td.job-actions .row-actions {
+  justify-content: flex-start;
+  gap: 4px;
+}
+
+/* 14 days, oldest first: the worst run of each day */
+.run-strip {
+  display: flex;
+  gap: 3px;
+}
+
+.run-strip span,
+.strip-swatch {
+  flex: none;
+  width: 10px;
+  height: 18px;
+  border-radius: 2px;
+  background: #232935;
+}
+
+.run-strip .ok,
+.strip-swatch.ok {
+  background: #3e9a62;
+}
+
+.run-strip .err,
+.strip-swatch.err {
+  background: var(--err);
+}
+
+.run-strip .warn,
+.strip-swatch.warn {
+  background: var(--warn);
+}
+
+.strip-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.strip-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.strip-legend .strip-swatch {
+  height: 10px;
+}
+
+/* the job dialog's targets and retention */
+.job-targets,
+.job-retention-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.job-targets legend,
+.job-retention-fields legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+
+.keep-grid {
+  display: grid;
+  gap: 10px 12px;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+}
+
+/* Snapshots and restores (#30) */
+
+/* a job's name opens its snapshots; the job shown is marked, as the design does */
+button.job-name {
+  display: block;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+button.job-name:hover {
+  color: var(--accent-hover);
+}
+
+button.job-name:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.job-selected td {
+  background: var(--surface-2);
+}
+
+.job-selected button.job-name {
+  color: var(--accent);
+}
+
+a.job-name {
+  display: inline-block;
+  color: var(--text);
+}
+
+/* beside the snapshots, the targets take the column's width */
+.columns .backup-targets {
+  max-width: none;
+}
+
+.snapshot-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.list > li.snapshot-row {
+  padding: 10px 18px;
+}
+
+.snapshot-id {
+  width: 84px;
+  font-size: 12.5px;
+  color: var(--accent);
+}
+
+.snapshot-time {
+  flex: 1 1 140px;
+  font-size: 13px;
+}
+
+.snapshot-size {
+  width: 110px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.snapshot-delta {
+  width: 90px;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+.snapshot-actions {
+  margin-left: auto;
+}
+
+.snapshot-footer {
+  padding: 12px 18px;
+  display: grid;
+  gap: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.skeleton-row {
+  height: 45px;
+}
+
+.skeleton {
+  display: block;
+  width: 60%;
+  height: 12px;
+  border-radius: 4px;
+  background: var(--surface-2);
+}
+
+.restore-row .row-actions {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
+.restore-label {
+  overflow-wrap: anywhere;
+}
+
+/* the restore drawer: what to restore, where, its preview and progress */
+.restore-pick {
+  display: grid;
+  gap: 10px 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* a snapshot's option is long: its id, when and its size */
+.restore-pick > :nth-child(3) {
+  grid-column: 1 / -1;
+}
+
+.restore-picks .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.restore-picks + .button {
+  margin-top: 8px;
+}
+
+.restore-stops .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.restore-preview,
+.restore-progress,
+.restore-download {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.restore-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.restore-progress-head .drawer-heading {
+  margin-bottom: 0;
+}
+
+.preview-sentence {
+  font-size: 14px;
+}
+
+/* at most 280px of samples, scrolled with the keyboard too */
+.restore-diff {
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.diff-line.upd {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.diff-line.more {
+  color: var(--text-3);
+}
+
+.confirm-check {
+  margin: 12px 0 4px;
+}
+
+.restore-why {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-2);
+}
+
+/* a snapshot's folder, to pick from */
+.snapshot-browser {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.browser-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.browser-crumbs ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.browser-crumbs li + li::before {
+  content: "/";
+  margin-right: 6px;
+  color: var(--text-3);
+}
+
+.browser-crumbs [aria-current] {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.browser-tools,
+.browser-pages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.browser-tools .input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.file-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.file-pick {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.file-name .link-button {
+  text-align: left;
+}
+
+.file-pick input {
+  margin-top: 0;
+}
+
+.snapshot-browser td {
+  overflow-wrap: anywhere;
+}
+
+/* a name keeps a readable width; on a phone the table scrolls instead */
+.snapshot-browser td:first-child {
+  min-width: 200px;
+}
+
+.snapshot-browser td.file-size,
+.snapshot-browser td.file-time {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+/* Settings › Recovery kit (#32); a code block in it scrolls in its column
+   rather than widen it */
+.recovery {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.recovery-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.recovery-section .drawer-heading {
+  margin-bottom: 0;
+}
+
+.recovery-addresses {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.recovery-generated {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+/* a generated passphrase is written down: all of it in sight, never under
+   the copy button, broken at its dashes on a phone */
+.recovery-generated .code-block pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-right: 128px;
+  font-size: 15px;
+  letter-spacing: 0.04em;
+}
+
+/* a kit's status can be a sentence: it wraps, its dot by the first line */
+.recovery .facts .pill {
+  white-space: normal;
+  align-items: flex-start;
+  border-radius: 10px;
+}
+
+.recovery .facts .pill .dot {
+  flex: none;
+  margin-top: 0.55em;
+}
+
+/* the steps of a panel's restore, in the restore drawer (#32) */
+.panel-recovery {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.panel-recovery .drawer-heading {
+  margin-bottom: 0;
+}
+
+.panel-recovery-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.panel-recovery-steps li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.panel-recovery-steps h4 {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0;
+}
+
+/* Components of the Overview (#33): a tile that links to its page, the
+   meter on a track of its own colour, and the meter of a server that is
+   offline */
+.kpi-link,
+.kpi-link:hover {
+  color: var(--text);
+}
+
+.kpi-link {
+  text-decoration: none;
+  transition: border-color 0.15s;
+}
+
+.kpi-link:hover {
+  border-color: var(--border-control);
+}
+
+.kpi-link:focus-visible {
+  border-radius: var(--radius-card);
+}
+
+/* the track is a dim step of the fill's ramp, so the state reads across the
+   whole bar; each fill is above 5:1 on its track */
+.progress.ramp {
+  background: var(--accent-bg);
+}
+
+.progress.ramp.warn {
+  background: var(--warn-bg);
+}
+
+.progress.ramp.err {
+  background: var(--err-bg);
+}
+
+/* no figure: a bare neutral track, whatever the meters beside it show. The
+   class is also EmptyState's, whose box it must not take */
+.progress.empty {
+  display: block;
+  padding: 0;
+  background: var(--border);
+}
+
+/* The Overview (#33): the design's two rows of cards, its lists whose items
+   are links, the bell and its count */
+.overview {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+.overview .page-head {
+  align-items: center;
+}
+
+/* below 640 px the actions wrap under the title, and stay 44 px tall */
+.overview .page-actions .button {
+  min-height: 44px;
+}
+
+.overview .column-wide {
+  flex-basis: 620px;
+}
+
+.overview .column-side {
+  flex-basis: 340px;
+}
+
+.overview .bell {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  color: var(--text-2);
+}
+
+.bell-badge {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--err);
+  color: var(--on-err);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+}
+
+/* a row's name, in the page's own font, as the design's servers and sites */
+.cell-name,
+.cell-name:hover {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.cell-name:hover {
+  text-decoration: underline;
+}
+
+.overview .ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overview td .ellipsis {
+  max-width: 220px;
+}
+
+/* a queue row's target shrinks and is cut short; its time stays whole */
+.overview .queue-sub {
+  display: flex;
+  min-width: 0;
+  white-space: pre;
+}
+
+.overview .queue-sub .ellipsis {
+  min-width: 0;
+}
+
+.overview .queue-time {
+  flex: none;
+}
+
+/* columns 12 px apart and 18 px from the card's edges, as the design's
+   grid: the servers' seven fit beside the side column at 1440 px */
+.overview .table th,
+.overview .table td {
+  padding-inline: 6px;
+}
+
+.overview .table th:first-child,
+.overview .table td:first-child {
+  padding-left: 18px;
+}
+
+.overview .table th:last-child,
+.overview .table td:last-child {
+  padding-right: 18px;
+}
+
+.overview .usage {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 72px;
+}
+
+.overview .usage .num {
+  font-size: 12px;
+}
+
+.overview .info-text {
+  color: var(--accent);
+}
+
+.overview .off-text {
+  color: var(--text-2);
+}
+
+.overview .banner {
+  align-items: center;
+}
+
+.overview .banner-action {
+  margin-left: auto;
+}
+
+/* an item that is a link is the link, the whole of it */
+.overview .list > li.link-item {
+  padding: 0;
+}
+
+.list-link {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 12px 18px;
+  color: inherit;
+}
+
+.list-link.list-row {
+  align-items: center;
+  padding-block: 10px;
+}
+
+a.list-link:hover {
+  color: inherit;
+  background: var(--surface-2);
+}
+
+.overview .list > li.link-item:last-child a.list-link {
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
+}
+
+.list-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.list-title {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.list-text > .cell-sub {
+  font-size: 12.5px;
+}
+
+/* a row's line under its title is a little smaller, as the design's queue */
+.list-row .list-text > .cell-sub {
+  font-size: 12px;
+}
+
+.overview .notice-mark {
+  margin-top: 1px;
+}
+
+.run-result {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  font-size: 12px;
+  text-align: right;
+}
+
+.site-tls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.card-foot {
+  padding: 10px 18px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
 }

@@ -13,12 +13,15 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tools/filesystem"
 	"github.com/pocketbase/pocketbase/tools/types"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -94,6 +97,11 @@ func (s *Server) SubscribeCommands(req *agentv1.SubscribeCommandsRequest, stream
 		if v := req.GetContainerId(); v != "" {
 			host.Set("agent_container_id", v)
 		}
+		// the address the agent dials, as its identity holds it: the TLS
+		// config names no server, so gRPC sends it as the :authority (#32)
+		if v := panelAddress(ctx); v != "" {
+			host.Set("panel_address", v)
+		}
 	})
 	if err != nil {
 		return status.Errorf(codes.Internal, "failed to update the host: %v", err)
@@ -124,6 +132,24 @@ func (s *Server) SubscribeCommands(req *agentv1.SubscribeCommandsRequest, stream
 			return err
 		}
 	}
+}
+
+// maxPanelAddress is the longest address hosts.panel_address holds.
+const maxPanelAddress = 300
+
+// panelAddress is the :authority of an agent's call, the host:port it
+// dials; "" when there is none, or it is no address.
+func panelAddress(ctx context.Context) string {
+	values := metadata.ValueFromIncomingContext(ctx, ":authority")
+	if len(values) == 0 {
+		return ""
+	}
+	address := values[0]
+	if address == "" || len(address) > maxPanelAddress || !utf8.ValidString(address) ||
+		strings.ContainsFunc(address, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return ""
+	}
+	return address
 }
 
 func (s *Server) streamClosed(hostID string) {
@@ -171,10 +197,16 @@ func (s *Server) ReportCommandUpdate(ctx context.Context, req *agentv1.ReportCom
 	return &agentv1.ReportCommandUpdateResponse{Cancel: cancel}, nil
 }
 
-// Heartbeat updates the host's live state.
+// Heartbeat updates the host's live state. A probe, which only asks whether
+// the panel knows the agent, as `pocketcloud-agent repoint` does (#32), was
+// authenticated as any call and changes nothing: a probe of a server that a
+// restored panel marked offline must not count as its return.
 func (s *Server) Heartbeat(ctx context.Context, req *agentv1.HeartbeatRequest) (*agentv1.HeartbeatResponse, error) {
 	hostID := hostIDFrom(ctx)
 	now := time.Now().UTC()
+	if req.GetProbe() {
+		return &agentv1.HeartbeatResponse{ServerTime: timestamppb.New(now)}, nil
+	}
 
 	var (
 		cameBack  bool
@@ -382,8 +414,12 @@ func (s *Server) monitor(ctx context.Context) {
 }
 
 // CheckOffline marks hosts that stopped sending heartbeats as offline. Every
-// transition produces an event and an alert.
+// transition produces an event and an alert. Within StartGrace of the start
+// it waits: a host whose agent has not reconnected yet is not offline (#32).
 func (s *Server) CheckOffline() {
+	if s.StartGrace > 0 && !s.started.IsZero() && time.Since(s.started) < s.StartGrace {
+		return
+	}
 	cutoff, err := types.ParseDateTime(time.Now().UTC().Add(-s.OfflineAfter))
 	if err != nil {
 		return
@@ -552,6 +588,15 @@ func (s *Server) UploadArtifact(stream agentv1.AgentService_UploadArtifactServer
 		return status.Error(codes.PermissionDenied, "the artifact does not belong to a command of this host")
 	}
 
+	// passed on as it arrives: no spool, and no limit to its size
+	if live, ok := s.LiveArtifacts[header.GetKind()]; ok {
+		size, err := live(stream.Context(), command, header, &chunkReader{stream: stream})
+		if err != nil {
+			return status.Errorf(codes.Aborted, "the upload was not taken: %v", err)
+		}
+		return stream.SendAndClose(&agentv1.UploadArtifactResponse{SizeBytes: size})
+	}
+
 	handler, known := s.Artifacts[header.GetKind()]
 	if !known && header.GetKind() != "diagnostics" {
 		return status.Errorf(codes.InvalidArgument, "unknown artifact kind %q", header.GetKind())
@@ -639,6 +684,37 @@ func (s *Server) UploadArtifact(stream agentv1.AgentService_UploadArtifactServer
 	}
 
 	return stream.SendAndClose(&agentv1.UploadArtifactResponse{ArtifactId: bundle.Id, SizeBytes: size})
+}
+
+// chunkReader reads an upload's chunks as they come: it receives the next
+// one only when what it holds has been read, so the gRPC stream's window, and
+// with it the agent, waits for whoever reads (#30). io.EOF is the agent's
+// end of the upload; any other error, as the agent aborting, ends it too.
+type chunkReader struct {
+	stream agentv1.AgentService_UploadArtifactServer
+	rest   []byte
+	err    error
+}
+
+func (r *chunkReader) Read(p []byte) (int, error) {
+	for len(r.rest) == 0 {
+		if r.err != nil {
+			return 0, r.err
+		}
+		part, err := r.stream.Recv()
+		if err != nil {
+			r.err = err
+			return 0, err
+		}
+		if part.GetHeader() != nil {
+			r.err = status.Error(codes.InvalidArgument, "the header came twice")
+			return 0, r.err
+		}
+		r.rest = part.GetChunk()
+	}
+	n := copy(p, r.rest)
+	r.rest = r.rest[n:]
+	return n, nil
 }
 
 // StreamLogs relays log chunks to the browsers watching a session.

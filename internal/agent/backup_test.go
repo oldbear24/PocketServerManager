@@ -100,8 +100,8 @@ func TestABackupTargetIsCreatedOnceInAJobOfItsOwn(t *testing.T) {
 		t.Errorf("host config: %v", job.Host)
 	}
 	// restic's cache, and nothing else of the server
-	if mounts, _ := job.Host["Mounts"].([]any); len(mounts) != 1 || mounts[0].(map[string]any)["Source"] != resticCache ||
-		mounts[0].(map[string]any)["Type"] != "volume" || job.Host["CapAdd"] != nil {
+	if mounts, _ := job.Host["Mounts"].([]any); len(mounts) != 2 || mounts[0].(map[string]any)["Source"] != resticCache ||
+		mounts[0].(map[string]any)["Type"] != "volume" || !coversImageVolume(mounts) || job.Host["CapAdd"] != nil {
 		t.Errorf("a remote target's job mounts %v, may %v", mounts, job.Host["CapAdd"])
 	}
 	calls := fakerestic.Calls(t, root)
@@ -156,7 +156,7 @@ func TestALocalTargetIsTheOnlyThingItsJobMounts(t *testing.T) {
 		t.Errorf("usage: %v %v %q", measured, err, job.Cmd)
 	}
 	mounts, _ := job.Host["Mounts"].([]any)
-	if len(mounts) != 2 {
+	if len(mounts) != 3 || !coversImageVolume(mounts) {
 		t.Fatalf("mounts: %v", mounts)
 	}
 	mount := mounts[1].(map[string]any)
@@ -218,7 +218,7 @@ func TestWhatResticSaysKeepsNoSecret(t *testing.T) {
 	_, err := a.backupJob(context.Background(), &agentv1.BackupRepository{
 		TargetId: "t5", Url: "s3:http://minio:9000/backups", Password: "repo-password-5",
 		Env: map[string]string{"AWS_ACCESS_KEY_ID": "minio-key", "AWS_SECRET_ACCESS_KEY": secret},
-	}, []string{"init"}, &out)
+	}, backupJobSpec{args: []string{"init"}}, &out)
 	if err == nil || !strings.Contains(err.Error(), "Access Denied") || strings.Contains(err.Error(), secret) {
 		t.Errorf("the error: %v", err)
 	}
@@ -243,16 +243,37 @@ func TestWhatResticSaysKeepsNoSecret(t *testing.T) {
 }
 
 // TestBackupJobsLeftByARestartAreRemoved (#28): the commands of jobs the
-// agent was running when it stopped ended with it.
+// agent was running when it stopped ended with it; one still running is
+// stopped first, so that restic removes its locks (review of #29).
 func TestBackupJobsLeftByARestartAreRemoved(t *testing.T) {
 	a, engine, _ := backupAgent(t)
-	engine.AddContainer("backup-job", agentImage, map[string]string{"pocketcloud.role": "job", backupTargetLabel: "t1"})
+	running := engine.AddContainer("backup-job", agentImage, map[string]string{"pocketcloud.role": "job", backupTargetLabel: "t1"})
+	exited := engine.AddContainer("backup-job-2", agentImage, map[string]string{"pocketcloud.role": "job", backupTargetLabel: "t2"})
+	engine.SetStatus(exited, "exited")
 	engine.AddContainer("someones-job", "busybox", map[string]string{"pocketcloud.role": "job"})
 	a.cleanupBackupJobs(context.Background())
 	names := engine.Names()
-	if slices.Contains(names, "backup-job") || !slices.Contains(names, "someones-job") {
+	if slices.Contains(names, "backup-job") || slices.Contains(names, "backup-job-2") || !slices.Contains(names, "someones-job") {
 		t.Errorf("containers: %v", names)
 	}
+	stop := slices.Index(engine.Calls(), "POST /containers/"+running+"/stop?t=30")
+	remove := slices.IndexFunc(engine.Calls(), func(call string) bool { return strings.HasPrefix(call, "DELETE /containers/"+running+"?") })
+	if stop < 0 || remove < stop || engine.Called("/containers/"+exited+"/stop") {
+		t.Errorf("calls: %q", engine.Calls())
+	}
+}
+
+// coversImageVolume says whether a job's mounts cover the agent image's
+// VOLUME with an empty read-only tmpfs, which leaves the job no anonymous
+// volume of it (#30).
+func coversImageVolume(mounts []any) bool {
+	for _, raw := range mounts {
+		mount, _ := raw.(map[string]any)
+		if mount["Target"] == imageVolume {
+			return mount["Type"] == "tmpfs" && mount["ReadOnly"] == true && mount["Source"] == nil
+		}
+	}
+	return false
 }
 
 func anyStrings(value any) []string {

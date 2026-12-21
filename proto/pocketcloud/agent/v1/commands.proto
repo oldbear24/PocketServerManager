@@ -108,6 +108,9 @@ message Command {
     DbAdminerStop db_adminer_stop = 181;
     // db_server_move moves the databases of a server into another one.
     DbServerMove db_server_move = 182;
+    // db_database_discard drops temporary databases of restores and restore
+    // tests, and only those (#53).
+    DbDatabaseDiscard db_database_discard = 183;
 
     // edge_apply loads a complete edge proxy configuration.
     EdgeApply edge_apply = 190;
@@ -138,6 +141,12 @@ message Command {
     BackupUnlock backup_unlock = 226;
     // backup_forget applies a retention policy.
     BackupForget backup_forget = 227;
+    // backup_dump streams a snapshot's folder as a tar, or one file as it
+    // is, to the panel while a browser downloads it (#30).
+    BackupDump backup_dump = 228;
+    // backup_restore_test restores a database job's newest dump into a
+    // temporary database of its server, and compares the tables (#53).
+    BackupRestoreTest backup_restore_test = 229;
 
     // agent_update swaps the agent container using a temporary updater container.
     AgentUpdate agent_update = 230;
@@ -586,6 +595,26 @@ message DbDatabaseDrop {
   // keep_user keeps the user, which owns other databases too: it only loses its
   // privileges on this one, so that they do not reach a later database of the name.
   bool keep_user = 4;
+  // temporaries are the database's temporary copies (#53): the data before an
+  // in-place restore (pc_old_…) and restore tests (pc_rt_…). Each matches
+  // ^pc_(rt|rs|old)_[a-z0-9]{15}$. They belong to the database's user, so they
+  // are dropped after the final dump and before the user.
+  repeated string temporaries = 5;
+}
+
+// DbDatabaseDiscard drops temporary databases (#53): copies a restore or a
+// restore test made, whose time is up. The agent refuses a name that is not
+// one of PocketCloud's temporary ones, and one that a running restore or
+// restore test holds. Nothing is dumped first.
+message DbDatabaseDiscard {
+  // connection is the database server; the panel adds the administrator's
+  // password when it delivers the command.
+  DbConnection connection = 1;
+  // names are the databases to drop, each ^pc_(rt|rs|old)_[a-z0-9]{15}$.
+  repeated string names = 2;
+  // revoke_from is, on MariaDB, the user that was granted privileges on them,
+  // if known: they are revoked first, as MariaDB keeps them after a drop.
+  string revoke_from = 3;
 }
 
 // DbDatabaseRotate changes the password of a database user.
@@ -820,47 +849,255 @@ message BackupRun {
   repeated string tags = 7;
   // env holds the environment of the dump command.
   map<string, string> env = 8 [(pocketcloud.options.v1.sensitive) = true];
+  // stdin_container is the container in which stdin_command runs, through
+  // Docker exec: its output reaches restic in the job container (#29).
+  string stdin_container = 9;
+  // host_name is restic's `--host` of the snapshot: the server's name, so
+  // that snapshots do not name the job container.
+  string host_name = 10;
+  // retention is applied to the job's snapshots after the backup, with
+  // `restic forget --prune`; none keeps every snapshot.
+  BackupRetention retention = 11;
+  // unlock runs `restic unlock` before the backup (#31): a retry of a run
+  // that found the repository locked. restic removes only stale locks; never --remove-all.
+  bool unlock = 12;
+  // panel_export names the panel's encrypted copy of itself (#32), which the
+  // agent fetches with FetchArtifact on a connection of its own and backs up as
+  // stdin_file_name through the relay: no mount, no exec. Not a secret.
+  string panel_export = 13;
+  // extra_tags are tags of the snapshot besides tags (#53): db:<name>,
+  // dbserver:<server> or site:<name>, which may change for a job, as a move
+  // renames the server. With any of them the retention selects the job's
+  // snapshots by tags alone, as one group (`forget` with an empty `--group-by`). An agent
+  // without the backup.database capability does not know them.
+  repeated string extra_tags = 14;
+  // site_dir is a directory of the pocketcloud-sites volume (#53),
+  // <site>/shared or, for a classic-mode site, <site>; it is mounted read-only
+  // at /srv/sites/<site_dir> and backed up as that path.
+  string site_dir = 15;
+  // excludes are restic --exclude patterns (#53): absolute, clean, under the
+  // path backed up; at most 100.
+  repeated string excludes = 16;
 }
 
-// BackupRestore restores a snapshot in a job container.
+// BackupRetention is how many snapshots of a job a repository keeps, as
+// restic's `--keep-*` options: the newest of each hour, day, week, month and
+// year, and the last ones whatever their age. Zero leaves an option out.
+message BackupRetention {
+  // last is restic's `--keep-last`.
+  int32 last = 1;
+  // hourly is restic's `--keep-hourly`.
+  int32 hourly = 2;
+  // daily is restic's `--keep-daily`.
+  int32 daily = 3;
+  // weekly is restic's `--keep-weekly`.
+  int32 weekly = 4;
+  // monthly is restic's `--keep-monthly`.
+  int32 monthly = 5;
+  // yearly is restic's `--keep-yearly`.
+  int32 yearly = 6;
+}
+
+// BackupRestore restores a snapshot in a job container (#30). The same
+// command previews a restore (dry_run) and runs it: the panel builds both from
+// one `backup_restores` record, and gives the target's secrets only to a
+// command that matches the record. A restore to the original location sets
+// original; a restore to a new folder sets target_path; never both.
+//
+// A real restore stops the containers that use the destination, restores,
+// and starts them again, all in the agent: also after a failure, a cancel or
+// an agent restart.
 message BackupRestore {
-  // repository is the source repository.
+  // repository is the source repository; the panel stores only target_id and
+  // url, and adds the rest when it delivers the command.
   BackupRepository repository = 1;
-  // snapshot_id is the snapshot to restore.
+  // snapshot_id is the snapshot to restore: its full id, 64 hex characters.
   string snapshot_id = 2;
-  // target_volume is the destination volume, if any.
+  // target_volume is not used: the agent refuses a restore that sets it. A
+  // volume goes back to its original location through original.
   string target_volume = 3;
-  // target_path is the destination host path, if any.
+  // target_path is the server's folder that a restore to a new folder
+  // writes source into; a missing one is created.
   string target_path = 4;
-  // include limits the restore to these paths.
+  // include limits the restore to these absolute paths of the snapshot, each
+  // under its root's source; at most 100.
   repeated string include = 5;
-  // dry_run lists what would be restored without changing anything.
+  // dry_run previews the restore: what restic would write, what the
+  // destination holds and the containers that would stop. Nothing changes.
   bool dry_run = 6;
+  // restore_id is the `backup_restores` record the command belongs to.
+  string restore_id = 7;
+  // job_tag is the job's restic tag, `job:<id>`: the snapshot must carry it.
+  string job_tag = 8;
+  // source is the snapshot's directory that a restore to a new folder
+  // restores; `/` is the whole snapshot.
+  string source = 9;
+  // original lists, for a restore to the original location, each snapshot
+  // path and where it goes back.
+  repeated BackupRestoreRoot original = 10;
+  // overwrite says that a person confirmed the destination may hold files
+  // the restore overwrites. Without it the agent refuses a destination that
+  // is not empty.
+  bool overwrite = 11;
+  // replace also deletes what the destination holds that the snapshot does
+  // not (restic's --delete); only with overwrite and without include.
+  bool replace = 12;
+  // stack is the Compose project whose containers stop with the other users
+  // of the destination, if any.
+  string stack = 13;
+  // confirmed_stops are the names of the containers the preview said would
+  // stop. A real restore that would stop another one is refused.
+  repeated string confirmed_stops = 14;
+  // database restores a database job's dump into a database of a shared
+  // server (#53), as the database's own user. Such a restore sets neither
+  // original nor target_path; it sets restore_id, job_tag, snapshot_id,
+  // dry_run, overwrite (for mode replace), stack (the owner stack, if any) and
+  // confirmed_stops. Only an agent with the backup.database capability takes it.
+  BackupDbRestore database = 15;
+}
+
+// BackupDbRestore is where a database's dump goes, and who restores it (#53).
+// The restore runs in the shared server's container, with its own client, as
+// the database's own user over the container's address, where the server
+// checks the password: that user's privileges reach its database only, so a
+// dump cannot touch another database of the server. The dump is staged in
+// the container's /tmp first.
+message BackupDbRestore {
+  // connection is the shared server: container_id is its container
+  // (db_servers.container_ref); the panel adds admin_password when it
+  // delivers the command.
+  DbConnection connection = 1;
+  // database is where the dump goes: the database itself (replace), the new
+  // database (new), or pc_rt_<check id> (test).
+  string database = 2;
+  // file is the snapshot's one file: <db>.pgdump (postgres) or <db>.sql
+  // (mariadb), as the job backed it up.
+  string file = 3;
+  // mode is "replace", "new" or "test".
+  string mode = 4;
+  // user is the database's own user, which restores and owns what is
+  // restored; for new, the new database's user, which the agent creates.
+  string user = 5;
+  // password is that user's password; the panel adds it when it delivers the
+  // command, so it is never stored with it.
+  string password = 6 [(pocketcloud.options.v1.sensitive) = true];
+  // scratch is, for replace, pc_rs_<restore id>: PostgreSQL's copy that is
+  // swapped in, MariaDB's rehearsal that is dropped again.
+  string scratch = 7;
+  // previous is, for replace on PostgreSQL, pc_old_<restore id>: the data as
+  // it was before the restore, kept for 24 hours.
+  string previous = 8;
+  // stop_projects are other Compose projects of the host whose env names
+  // ${secret:db/<database>}: their containers stop with the owner stack's.
+  repeated string stop_projects = 9;
+  // stop_containers are the containers <site>-php and <site>-worker of a
+  // site's database, which stop by name.
+  repeated string stop_containers = 10;
+  // site is the site of a site's database, for ordering with its site.*
+  // commands.
+  string site = 11;
+}
+
+// BackupRestoreTest restores a database job's dump into a temporary database
+// of its shared server, as the database's own user, and compares the tables
+// the dump holds with those restored (#53). The temporary database stays for
+// the panel to drop later.
+message BackupRestoreTest {
+  // repository is the source repository; the panel stores only target_id and
+  // url, and adds the rest when it delivers the command.
+  BackupRepository repository = 1;
+  // snapshot_id is the snapshot: its full id, 64 hex characters.
+  string snapshot_id = 2;
+  // job_tag is the job's restic tag, `job:<id>`: the snapshot must carry it.
+  string job_tag = 3;
+  // check_id is the `backup_checks` row of the test.
+  string check_id = 4;
+  // database is the restore: mode "test", database pc_rt_<check id>.
+  BackupDbRestore database = 5;
+  // drop_before are earlier pc_rt_ databases of this server whose tests
+  // ended: they are dropped before the test, so that a server holds one test
+  // copy at most.
+  repeated string drop_before = 6;
+}
+
+// BackupRestoreRoot is one root of a restore to the original location: a
+// path of the snapshot and the volume or the directory of the server it goes
+// back into.
+message BackupRestoreRoot {
+  // source is the snapshot's path: `/volumes/<name>` for a volume, or the
+  // server's directory as the backup saved it. Empty asks the preview to
+  // find the snapshot's path of the directory.
+  string source = 1;
+  // volume is a volume of the server, which must exist.
+  string volume = 2;
+  // path is a directory of the server, which must exist.
+  string path = 3;
 }
 
 // BackupSnapshots lists the snapshots of a repository.
 message BackupSnapshots {
   // repository is the repository.
   BackupRepository repository = 1;
-  // tags limits the list to snapshots with these tags.
+  // tags limits the list to snapshots with all of these tags.
   repeated string tags = 2;
+  // limit is how many of the newest snapshots are listed: 500 when zero, at
+  // most 1000 (#30).
+  int32 limit = 3;
 }
 
 // BackupBrowse lists the files of a snapshot.
 message BackupBrowse {
   // repository is the repository.
   BackupRepository repository = 1;
-  // snapshot_id is the snapshot.
+  // snapshot_id is the snapshot: its full id, 64 hex characters.
   string snapshot_id = 2;
-  // path is the directory to list.
+  // path is the directory to list: an absolute path of the snapshot.
   string path = 3;
+  // offset is how many entries of the directory are skipped, directories
+  // first, then by name (#30).
+  int32 offset = 4;
+  // limit is how many entries are listed: 200 when zero, at most 1000.
+  int32 limit = 5;
+  // match keeps only the entries whose name holds it, in any case.
+  string match = 6;
+  // job_tag is the tag `job:<id>` of the job whose snapshot is browsed: the
+  // panel checks that the command goes to a server that may read the target.
+  string job_tag = 7;
+}
+
+// BackupDump streams a snapshot's folder as a tar, or one file as it is, to
+// the panel, which passes it on to a browser as it arrives (#30). Nothing is
+// stored on the way.
+message BackupDump {
+  // repository is the source repository; the panel stores only target_id and
+  // url, and adds the rest when it delivers the command.
+  BackupRepository repository = 1;
+  // snapshot_id is the snapshot: its full id, 64 hex characters.
+  string snapshot_id = 2;
+  // path is an absolute path of the snapshot: a directory is sent as a tar,
+  // a file as it is.
+  string path = 3;
+  // restore_id is the `backup_restores` record the download belongs to.
+  string restore_id = 4;
+  // file_name is the name the browser saves the download under.
+  string file_name = 5;
+  // job_tag is the job's restic tag, `job:<id>`: the snapshot must carry it.
+  string job_tag = 6;
+  // sql_from names a shared PostgreSQL server's container (#53): the file, a
+  // custom-format dump, is converted to plain SQL on the way by pg_restore in
+  // a hardened container made from that container's image, without network.
+  // Only an agent with the backup.database capability takes it.
+  string sql_from = 7;
 }
 
 // BackupCheck verifies a repository with `restic check`.
 message BackupCheck {
   // repository is the repository.
   BackupRepository repository = 1;
-  // read_data_subset is restic's `--read-data-subset` value, e.g. `5%`.
+  // read_data_subset is restic's `--read-data-subset` value as `n/t`, such
+  // as `3/20`: group n of t groups of data packs, the same packs every time
+  // (#31). Empty checks the structure only and reads no data packs. The
+  // percentage and size forms are refused, as they pick packs at random.
   string read_data_subset = 2;
 }
 

@@ -63,6 +63,17 @@ export type Host = RecordModel & {
   cert_serial: string;
   cert_expires_at: string;
   host_shell_enabled: boolean;
+  /** the command types its agent handles; empty from an agent too old to say */
+  capabilities?: string[] | null;
+  /** the address its agent dials the panel at, as its stream said it (#32);
+   * empty until it connected to a panel that records it */
+  panel_address?: string;
+  /** the defaults of its databases' and sites' backup jobs (#53): cron in
+   * UTC ("" for the panel's own), the targets, and the retention (null for
+   * 7 daily, 4 weekly, 6 monthly) */
+  auto_backup_schedule?: string;
+  auto_backup_targets?: string[] | null;
+  auto_backup_retention?: Record<string, number> | null;
 };
 
 export type CommandStatus =
@@ -82,10 +93,27 @@ export type Command = RecordModel & {
   dispatched_at: string;
   started_at: string;
   finished_at: string;
-  progress: { step?: string; message?: string; percent?: number } | null;
+  /** done and total count what the step measures, in bytes or files; 0 and
+   * empty when it measures nothing */
+  progress: {
+    step?: string;
+    message?: string;
+    percent?: number;
+    done?: number;
+    total?: number;
+    unit?: "bytes" | "files" | "";
+  } | null;
   result: Record<string, unknown> | null;
   error: string;
   output: string;
+  /** a command its agent settles was asked to stop, and waits for the agent */
+  cancel_requested_at?: string;
+  cancel_reason?: string;
+  /** what it holds while it runs, as stack:<name>, site:<id> or
+   * backup:<target>; the commands of one resource run one after another */
+  resource?: string;
+  /** the command whose step it is, as a site's provisioning's */
+  parent?: string;
 };
 
 export type Alert = RecordModel & {

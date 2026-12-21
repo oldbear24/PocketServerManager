@@ -2,7 +2,10 @@
 // and which fields hold secrets. See docs/data-model.md.
 package schema
 
-import "slices"
+import (
+	"regexp"
+	"slices"
+)
 
 // Collections created by migrations.
 const (
@@ -34,7 +37,23 @@ const (
 	DNSProviders      = "dns_providers"
 	DNSZones          = "dns_zones"
 	// BackupTargets are where backups go (#28)
-	BackupTargets  = "backup_targets"
+	BackupTargets = "backup_targets"
+	// BackupJobs are what is backed up, when and how long it is kept (#29)
+	BackupJobs = "backup_jobs"
+	// BackupRuns are the runs of a job, one per target (#29)
+	BackupRuns = "backup_runs"
+	// BackupRestores are restores and downloads of a job's snapshots: the
+	// plan, its preview, what lets the panel give the target's secrets to
+	// the restore's server, and the history (#30)
+	BackupRestores = "backup_restores"
+	// BackupChecks are the integrity checks of a target's repository: when,
+	// what restic found, and the retries (#31). Restore tests (#53) are a
+	// kind of check.
+	BackupChecks = "backup_checks"
+	// RecoveryKits are the recovery kits the panel sealed, and who checked
+	// them (#32): never the kit itself, only its id, its key id and the
+	// digests of what it holds. Only panel routes write them.
+	RecoveryKits   = "recovery_kits"
 	DNSRecords     = "dns_records"
 	ACMEAccounts   = "acme_accounts"
 	Sites          = "sites"
@@ -67,11 +86,244 @@ const (
 	TargetFailed  = "failed"
 )
 
+// What a backup job backs up (#29).
+const (
+	// SourceVolume is a Docker volume of the job's server.
+	SourceVolume = "volume"
+	// SourcePath is a directory of the job's server.
+	SourcePath = "path"
+	// SourceStack is every named volume of a stack.
+	SourceStack = "stack"
+	// SourceDump is a database dump made in a stack's service container.
+	SourceDump = "db_dump"
+	// SourcePanel is the panel itself, its database and stored files,
+	// encrypted on the panel (#32). The job's server is the carrier, whose
+	// agent uploads the encrypted copy; at most one job has it.
+	SourcePanel = "panel"
+	// SourceDatabase is one database of a shared server (#53), dumped by the
+	// server's own client: the job's database relation names it, and the
+	// server is resolved at each run, never stored.
+	SourceDatabase = "database"
+	// SourceSite is what a PHP site keeps outside its releases (#53): the
+	// directory <site>/shared of the sites volume, or <site> for a
+	// classic-mode site.
+	SourceSite = "site"
+)
+
+// Database engines whose dumps a backup job makes (#29).
+const (
+	DumpPostgres = "postgres"
+	DumpMySQL    = "mysql"
+	DumpSQLite   = "sqlite"
+)
+
+// How a backup job came to be.
+const (
+	JobManual = "manual"
+	// JobLabel is a job a stack's pocketcloud.backup label makes (OriginLabel).
+	JobLabel = OriginLabel
+	// JobDatabase is the job the panel makes for every database of a shared
+	// server (#53): one per database, never made through the API.
+	JobDatabase = "database"
+	// JobSite is the job <site>-files the panel makes for every PHP site once
+	// it is deployed (#53).
+	JobSite = "site"
+)
+
+// The settings of a job that follows its server's automatic backups (#53):
+// backup_jobs.own_settings lists those the job set for itself, and the host's
+// auto_backup_* fields give the others.
+const (
+	OwnSchedule  = "schedule"
+	OwnTargets   = "targets"
+	OwnRetention = "retention"
+)
+
+// How a backup run, or a check of a target, started.
+const (
+	RunSchedule = "schedule"
+	RunManual   = "manual"
+	// RunRetry is a run or a check the panel started again after one that
+	// failed (#31): its retry_of names the one before it.
+	RunRetry = "retry"
+	// RunChange is a run of the panel's backup job that the panel started
+	// 10 minutes after a server was enrolled or removed or a certificate
+	// revoked (#32), so that the backup knows it.
+	RunChange = "change"
+)
+
+// States of a backup run (#29).
+const (
+	RunQueued    = "queued"
+	RunRunning   = "running"
+	RunSucceeded = "succeeded"
+	RunFailed    = "failed"
+	// RunSkipped is a run that did not start: its server was offline at its
+	// minute, the run before it was still going, or it waited its whole time,
+	// in the panel's queue or for a free worker of the agent, and never
+	// started.
+	RunSkipped = "skipped"
+	// RunCancelled is a run someone cancelled, or one not delivered because
+	// its job no longer backs up to its target (the target left the job, or
+	// the job's label went), or whose command is gone: no failure of the job.
+	RunCancelled = "cancelled"
+)
+
+// How the panel ended a failed run's planned retry without making it (#31),
+// as its backup_runs.retry_end says; empty while a retry is planned, once it
+// was made, or when none was ever planned.
+const (
+	// RetryNextRun is a retry whose place the job's next scheduled run
+	// takes.
+	RetryNextRun = "next_run"
+	// RetryGivenUp is a retry given up otherwise: the job was disabled, its
+	// label went, the target left it, its server is gone, a lock's holder
+	// kept the lock 12 hours, it was missed while the panel was down, a
+	// newer run took its place, or no attempt was left.
+	RetryGivenUp = "given_up"
+)
+
+// Kinds of check of a target's repository (#31).
+const (
+	// CheckIntegrity is restic check: the structure, and one group of the
+	// data packs.
+	CheckIntegrity = "integrity"
+	// CheckRestoreTest is a restore test of a database job (#53): the
+	// newest dump of one target goes into a temporary database of the job's
+	// server, and the tables restored are compared with the dump's. Its row
+	// names the job, the database, the snapshot and the temporary database;
+	// its host is the job's server, whose agent restores.
+	CheckRestoreTest = "restore_test"
+)
+
+// States of a check of a target's repository (#31). A target's
+// last_check_status takes them too; its integrity_status only ok and failed,
+// from the newest check that completed.
+const (
+	// CheckQueued is a check that waits for its server's agent.
+	CheckQueued = "queued"
+	// CheckRunning is a check the agent runs.
+	CheckRunning = "running"
+	// CheckOK is a check that found no error, or whose errors the second
+	// pass, under the exclusive lock, did not confirm.
+	CheckOK = "ok"
+	// CheckFailed is a check whose errors the second pass confirmed.
+	CheckFailed = "failed"
+	// CheckSuspect is a check whose first pass found errors that the
+	// second could not confirm or refute: it could not lock the repository,
+	// or it failed.
+	CheckSuspect = "suspect"
+	// CheckError is a check that did not complete: no repository, a wrong
+	// password, an agent that restarted, a check that ran out of time.
+	CheckError = "error"
+	// CheckSkipped is a check that did not start: its server was offline,
+	// its agent cannot check repositories, or the check before it was still
+	// going.
+	CheckSkipped = "skipped"
+	// CheckCancelled is a check someone stopped.
+	CheckCancelled = "cancelled"
+)
+
+// CheckStates lists the states of a check.
+var CheckStates = []string{
+	CheckQueued, CheckRunning, CheckOK, CheckFailed, CheckSuspect, CheckError, CheckSkipped, CheckCancelled,
+}
+
+// The default schedule and groups of the integrity checks (#31), which admins
+// change in the settings: every Sunday at 05:00 UTC, one of 20 groups of the
+// data packs each time.
+const (
+	DefaultCheckSchedule = "0 5 * * 0"
+	DefaultCheckGroups   = 20
+)
+
+// DefaultRestoreTestSchedule is when the restore tests of database jobs run
+// (#53), which admins change in the settings: every Wednesday at 05:20 UTC,
+// after the automatic backups of 01:00 to 02:45.
+const DefaultRestoreTestSchedule = "20 5 * * 3"
+
+// TemporaryDatabase is the namespace of PocketCloud's temporary databases
+// (#53): pc_rt_<check id>, a restore test's copy; pc_rs_<restore id>, an
+// in-place restore's scratch copy; pc_old_<restore id>, the data an in-place
+// restore of PostgreSQL replaced. Each is a databases record whose
+// temporary_until says when the panel drops it. A new database may not take
+// a name of the namespace, and nothing drops a database outside it as
+// temporary.
+var TemporaryDatabase = regexp.MustCompile(`^pc_(rt|rs|old)_[a-z0-9]{15}$`)
+
+// States of a restore or a download of a snapshot (#30). A restore is a
+// draft while it is previewed, until someone starts it; a download starts
+// queued.
+const (
+	// RestorePreviewing is a draft whose preview the agent is making.
+	RestorePreviewing = "previewing"
+	// RestorePreviewed is a draft whose preview is ready, for 30 minutes.
+	RestorePreviewed = "previewed"
+	// RestoreQueued is a restore someone started, or a download, that waits
+	// for its server.
+	RestoreQueued = "queued"
+	// RestoreRunning is a restore or a download the agent runs.
+	RestoreRunning = "running"
+	// RestoreSucceeded is a restore or a download that ended well.
+	RestoreSucceeded = "succeeded"
+	// RestoreFailed is a restore, a download or a preview that failed, or
+	// one that never started.
+	RestoreFailed = "failed"
+	// RestoreCancelled is a restore or a download someone stopped, or one
+	// stopped before it started.
+	RestoreCancelled = "cancelled"
+	// RestoreExpired is a draft whose preview is older than 30 minutes.
+	RestoreExpired = "expired"
+)
+
+// RestoreStates lists the states of a restore, in the order of its life.
+var RestoreStates = []string{
+	RestorePreviewing, RestorePreviewed, RestoreQueued, RestoreRunning,
+	RestoreSucceeded, RestoreFailed, RestoreCancelled, RestoreExpired,
+}
+
+// Where a restore of a snapshot goes (#30).
+const (
+	// RestoreOriginal puts the job's data back where it was backed up from,
+	// on the job's server: the containers that use it stop for a while.
+	RestoreOriginal = "original"
+	// RestorePath writes a folder of the snapshot into a new folder of any
+	// server.
+	RestorePath = "path"
+	// RestoreDownload streams a folder of the snapshot as a tar, or one file
+	// as it is, to a browser.
+	RestoreDownload = "download"
+	// RestoreDatabase puts a database job's dump back into its database
+	// (#53), as the database's own user: the application stops for a while,
+	// and the other databases of the server are not touched.
+	RestoreDatabase = "database"
+	// RestoreNewDatabase restores a database job's dump into a new database
+	// with a user of its own (#53): nothing else changes.
+	RestoreNewDatabase = "new_database"
+)
+
+// What a download of a snapshot sends (#30).
+const (
+	// DownloadDir is a folder of the snapshot, as a tar.
+	DownloadDir = "dir"
+	// DownloadFile is one file of the snapshot, as it is.
+	DownloadFile = "file"
+	// DownloadSQL is a database job's dump as plain SQL (#53): a MariaDB
+	// dump as it is, a PostgreSQL one converted by pg_restore on the way.
+	DownloadSQL = "sql"
+)
+
+// PanelTable is a plain table of one row, not a collection, so the API and the
+// dashboard do not see it, as audit.HeadTable is (#32). It travels inside
+// data.db with the panel's backup, and holds the id of the master key that
+// sealed the database (secrets.KeyID), the pin of its internal CA, and when
+// and from what the panel was last restored.
+const PanelTable = "_pc_panel"
+
 // Reserved names of collections that land with later features. They are listed
 // here so that nothing else takes them; see docs/data-model.md for their fields.
 var Reserved = []string{
 	"api_tokens", "alert_rules", "notification_channels",
-	"backup_jobs", "backup_runs", "backup_checks",
 }
 
 // User roles.
@@ -317,6 +569,8 @@ var Audited = []AuditedCollection{
 		"cert_serial", "cert_prev_serial", "cert_expires_at", "hostname",
 		"edge_digest", "edge_revision", "edge_applied_digest", "edge_applied_revision",
 		"edge_running", "edge_error", "edge_requests_per_s", "edge_caddy_version",
+		// the address its agent dials, as its stream said (#32)
+		"panel_address",
 	}},
 	{Name: Stacks, Label: "name", Host: "host", Revision: "current_revision", Ignore: []string{"status", "current_revision", "deployed_revision", "deployed_at", "label_problems", "labels_at"}},
 	{Name: Settings, Label: "public_url"},
@@ -338,12 +592,22 @@ var Audited = []AuditedCollection{
 	{Name: DBServers, Label: "name", Host: "host", Ignore: []string{
 		"status", "size_bytes", "connections", "max_connections", "version", "stats_at", "last_error", "container_ref",
 	}},
-	{Name: Databases, Label: "name", Ignore: []string{"status", "size_bytes", "connections", "last_error"}},
+	// a temporary database's time moves as its restore or test goes (#53)
+	{Name: Databases, Label: "name", Ignore: []string{"status", "size_bytes", "connections", "last_error", "temporary_until"}},
 	{Name: DBUsers, Label: "name"},
 	{Name: DBNetworks, Label: "name"},
 	{Name: DBMoves, Label: "source_name", Host: "host", Ignore: []string{"status", "error", "moved_at", "removed_at", "command"}},
-	{Name: BackupTargets, Label: "name", Ignore: []string{"status", "last_error", "checked_at", "repo_id", "capacity_bytes", "used_bytes", "usage_at"}},
-	{Name: "backup_jobs", Label: "name", Host: "host"},
+	{Name: BackupTargets, Label: "name", Ignore: []string{
+		"status", "last_error", "checked_at", "repo_id", "capacity_bytes", "used_bytes", "usage_at",
+		// how its integrity checks go (#31)
+		"integrity_status", "integrity_at", "integrity_error", "last_check", "last_check_status",
+		"last_check_error", "next_check_at", "integrity_group",
+	}},
+	{Name: BackupJobs, Label: "name", Host: "host", Ignore: []string{
+		"next_run_at", "last_run_at", "last_status", "problem", "label_removed",
+		// when a run of it last succeeded (#53)
+		"last_success_at",
+	}},
 }
 
 // IsEncrypted reports whether a field holds a secret.

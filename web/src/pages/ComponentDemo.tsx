@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Settings } from "lucide-react";
+import { AlertCircle, CheckCircle2, Settings, XCircle } from "lucide-react";
 
 import { PageHead } from "../components/Layout";
 import {
@@ -10,6 +10,7 @@ import {
   EmptyState,
   Field,
   IconButton,
+  IssueBanner,
   Kpi,
   ProgressBar,
   SegmentedControl,
@@ -46,6 +47,35 @@ export function ComponentDemoPage() {
           }
           note="One is offline"
         />
+        <Kpi
+          label="Integrity check"
+          value="OK"
+          tone="ok"
+          icon={<CheckCircle2 size={24} aria-hidden="true" />}
+          note="restic check · Sunday 06:00"
+        />
+        <Kpi
+          label="Integrity check"
+          value="Errors"
+          tone="err"
+          icon={<XCircle size={24} aria-hidden="true" />}
+          note="1 target has errors"
+        />
+        <Kpi
+          label="Containers"
+          hint="11 stacks"
+          to="/stacks"
+          value={
+            <>
+              38 <small>running</small>
+            </>
+          }
+          note={
+            <>
+              3 stopped · <span className="warn-text">1 restarting</span>
+            </>
+          }
+        />
       </div>
 
       <Card title="Buttons" note="note" side="side">
@@ -53,6 +83,8 @@ export function ComponentDemoPage() {
           <Button>Default</Button>
           <Button variant="primary">Primary</Button>
           <Button variant="danger">Danger</Button>
+          <Button variant="warning">Warning</Button>
+          <Button variant="critical">Critical</Button>
           <Button size="small">Small</Button>
           <Button disabled>Disabled</Button>
           <IconButton aria-label="Settings">
@@ -75,6 +107,24 @@ export function ComponentDemoPage() {
 
       <Banner tone="warn">A warning banner.</Banner>
       <Banner tone="err">An error banner.</Banner>
+
+      {(["err", "warn", "info"] as const).map((tone) => (
+        <IssueBanner
+          key={tone}
+          id={`demo-issue-${tone}`}
+          tone={tone}
+          icon={<AlertCircle size={20} aria-hidden="true" />}
+          title={`An issue banner (${tone})`}
+          detail="repository is already locked by PID 4121 on nas (02:58)"
+          meta="attempt 1 of 4 · next try: 03:35"
+          actions={
+            <>
+              {tone !== "info" && <Button variant="critical">Unlock and retry</Button>}
+              <Button>Show log</Button>
+            </>
+          }
+        />
+      ))}
 
       <Card title="Table" flush>
         <Table label="Example table">
@@ -101,6 +151,46 @@ export function ComponentDemoPage() {
               <td className="cell-title">rpi</td>
               <td>
                 <ProgressBar value={95} label="Usage of rpi" />
+              </td>
+            </tr>
+          </tbody>
+        </Table>
+      </Card>
+
+      <Card title="Meters on their own track" flush>
+        <Table label="Example meters">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>CPU</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[
+              { name: "vps-hetzner", value: 22 },
+              { name: "nas", value: 81 },
+              { name: "vps-wedos", value: 93 },
+            ].map(({ name, value }) => (
+              <tr key={name}>
+                <td className="cell-title">{name}</td>
+                <td>
+                  <span className="num">{value} %</span>
+                  <ProgressBar
+                    value={value}
+                    label={`CPU of ${name}`}
+                    warnAt={75}
+                    errAt={90}
+                    track="ramp"
+                    valueText={value >= 75 ? `${value} %, high usage` : undefined}
+                  />
+                </td>
+              </tr>
+            ))}
+            <tr>
+              <td className="cell-title">rpi-garaz</td>
+              <td>
+                <span className="num faint">—</span>
+                <div className="progress empty" aria-hidden="true" />
               </td>
             </tr>
           </tbody>

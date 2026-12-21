@@ -7,11 +7,15 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -42,6 +46,15 @@ type Container struct {
 	// a job's end, and its exit code (see OnJob)
 	exited   chan struct{}
 	exitCode int
+	// stop is closed once a job is stopped (see Job.Stop)
+	stop chan struct{}
+	// the standard input of a container created with OpenStdin, which an
+	// attached client writes to
+	stdinR    *io.PipeReader
+	stdinW    *io.PipeWriter
+	stdinOnce bool
+	// out takes what a job prints to the clients attached to its output
+	out *output
 }
 
 // Engine is the fake. All fields are guarded by mu; use the methods from tests.
@@ -82,6 +95,9 @@ type Engine struct {
 	OnJob func(job Job) JobResult
 	// APIVersion is the Engine API version the fake reports; empty is 1.47.
 	APIVersion string
+	// KernelVersion is the kernel release the fake's info reports; empty is
+	// 6.1.0-fake.
+	KernelVersion string
 	// VolumeRoot is where volumes say their directories are on the host.
 	VolumeRoot string
 }
@@ -90,13 +106,39 @@ type Engine struct {
 type Job struct {
 	Name   string
 	Labels map[string]string
-	// Cmd and Env are the container's command and environment.
-	Cmd []string
-	Env []string
+	// Hostname is the container's hostname, as its create config set it;
+	// empty for the Engine's own, the container's short id (#31).
+	Hostname string
+	// Entrypoint, Cmd and Env are the container's entrypoint, command and
+	// environment; Entrypoint is empty for the image's own.
+	Entrypoint []string
+	Cmd        []string
+	Env        []string
+	// Image is the image the container was created from, as its create
+	// config named it.
+	Image string
+	// User is the user the container runs as, as its create config set it.
+	User string
 	// Host is the container's HostConfig.
 	Host map[string]any
 	// Files are those copied into the container before it started.
 	Files map[string][]byte
+	// Stdin is what a client attached to a job created with OpenStdin
+	// writes, which ends when it leaves one created with StdinOnce; nil for
+	// a job without OpenStdin.
+	Stdin io.Reader
+	// Stop is closed when the job's container is stopped, as the Engine
+	// signals its process, and the stop waits for the job to end, up to its
+	// timeout, as the Engine's does. A job whose container is removed by
+	// force goes on to its end unseen, as one the Engine kills may have
+	// done its work.
+	Stop <-chan struct{}
+	// Stdout and Stderr reach the container's log line by line as OnJob
+	// writes them, as a running process's output does, and the clients
+	// attached to its output as they are, each write once they took it, as
+	// a process blocks on a full pipe; JobResult's output follows what they
+	// took. A job whose log driver is none keeps no log.
+	Stdout, Stderr io.Writer
 }
 
 // JobResult is how a job ended.
@@ -186,6 +228,7 @@ func (e *Engine) AddContainer(name, image string, labels map[string]string) stri
 			"Env":      []string{"PATH=/usr/bin"},
 		},
 		Host: map[string]any{"NetworkMode": "bridge", "RestartPolicy": map[string]any{"Name": "unless-stopped"}},
+		out:  newOutput(),
 	}
 
 	e.broadcast("container", "start", id, map[string]string{"name": name})
@@ -231,6 +274,8 @@ func (e *Engine) RemoveContainer(id string) {
 
 	if container := e.containers[id]; container != nil {
 		e.stopping(container)
+		closeStdin(container)
+		container.out.end()
 	}
 	delete(e.containers, id)
 	e.removeFromNetworks(id)
@@ -412,8 +457,14 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, map[string]string{"Version": "27.3.1", "ApiVersion": api, "Os": "linux", "Arch": "amd64"})
 	case path == "/info":
+		e.mu.Lock()
+		kernel := e.KernelVersion
+		e.mu.Unlock()
+		if kernel == "" {
+			kernel = "6.1.0-fake"
+		}
 		writeJSON(w, map[string]any{
-			"Name": "fake-host", "OperatingSystem": "Fake Linux 1.0", "KernelVersion": "6.1.0-fake",
+			"Name": "fake-host", "OperatingSystem": "Fake Linux 1.0", "KernelVersion": kernel,
 			"Architecture": "x86_64", "NCPU": 4, "MemTotal": 8 << 30, "ServerVersion": "27.3.1",
 		})
 	case path == "/containers/json":
@@ -459,9 +510,48 @@ func (e *Engine) listContainers(w http.ResponseWriter) {
 			"Status": "Up 1 minute",
 			"Labels": container.Labels,
 			"Ports":  []map[string]any{{"PrivatePort": 80, "PublicPort": 8080, "Type": "tcp", "IP": "0.0.0.0"}},
+			"Mounts": listedMounts(container.Host, e.VolumeRoot),
 		})
 	}
 	writeJSON(w, list)
+}
+
+// listedMounts are a container's mounts as the container list reports them:
+// those of its HostConfig's Mounts and Binds, a volume with its name and its
+// directory on the host.
+func listedMounts(host map[string]any, volumeRoot string) []map[string]any {
+	listed := []map[string]any{}
+	add := func(kind, source, destination string, readOnly bool) {
+		mount := map[string]any{"Type": kind, "Source": source, "Destination": destination, "RW": !readOnly}
+		if kind == "volume" {
+			mount["Name"] = source
+			mount["Source"] = volumeDir(volumeRoot, source)
+		}
+		listed = append(listed, mount)
+	}
+	mounts, _ := host["Mounts"].([]any)
+	for _, raw := range mounts {
+		mount, _ := raw.(map[string]any)
+		kind, _ := mount["Type"].(string)
+		source, _ := mount["Source"].(string)
+		target, _ := mount["Target"].(string)
+		readOnly, _ := mount["ReadOnly"].(bool)
+		add(kind, source, target, readOnly)
+	}
+	binds, _ := host["Binds"].([]any)
+	for _, raw := range binds {
+		bind, _ := raw.(string)
+		parts := strings.Split(bind, ":")
+		if len(parts) < 2 {
+			continue
+		}
+		kind := "volume"
+		if strings.HasPrefix(parts[0], "/") {
+			kind = "bind"
+		}
+		add(kind, parts[0], parts[1], len(parts) > 2 && slices.Contains(strings.Split(parts[2], ","), "ro"))
+	}
+	return listed
 }
 
 func (e *Engine) createContainer(w http.ResponseWriter, r *http.Request) {
@@ -511,7 +601,12 @@ func (e *Engine) createContainer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	e.containers[id] = &Container{ID: id, Name: name, Image: image, Status: "created", Labels: labels, Config: config, Host: host}
+	container := &Container{ID: id, Name: name, Image: image, Status: "created", Labels: labels, Config: config, Host: host, out: newOutput()}
+	if open, _ := body["OpenStdin"].(bool); open {
+		container.stdinR, container.stdinW = io.Pipe()
+		container.stdinOnce, _ = body["StdinOnce"].(bool)
+	}
+	e.containers[id] = container
 
 	// a container created on a network of its own starts out on it
 	if mode, _ := host["NetworkMode"].(string); mode != "" {
@@ -545,6 +640,8 @@ func (e *Engine) containerRoute(w http.ResponseWriter, r *http.Request, rest str
 			return
 		}
 		e.stopping(container)
+		closeStdin(container)
+		container.out.end()
 		delete(e.containers, container.ID)
 		e.removeFromNetworks(container.ID)
 		e.broadcast("container", "destroy", container.ID, nil)
@@ -556,10 +653,23 @@ func (e *Engine) containerRoute(w http.ResponseWriter, r *http.Request, rest str
 	case action == "archive" && r.Method == http.MethodPut:
 		e.receiveArchive(w, r, container)
 
+	case action == "attach" && r.Method == http.MethodPost && (r.URL.Query().Get("stdout") == "1" || r.URL.Query().Get("stderr") == "1"):
+		out := container.out
+		e.mu.Unlock()
+		attachOutput(w, r, out)
+		e.mu.Lock()
+
+	case action == "attach" && r.Method == http.MethodPost:
+		stdin, once := container.stdinW, container.stdinOnce
+		e.mu.Unlock()
+		attach(w, r, stdin, once)
+		e.mu.Lock()
+
 	case action == "start" && e.OnJob != nil && container.Labels["pocketcloud.role"] == "job":
 		container.Status = "running"
 		container.Started = time.Now().UTC()
 		container.exited = make(chan struct{})
+		container.stop = make(chan struct{})
 		if container.logs == nil {
 			container.logs = &logBuffer{}
 		}
@@ -585,6 +695,21 @@ func (e *Engine) containerRoute(w http.ResponseWriter, r *http.Request, rest str
 		w.WriteHeader(http.StatusNoContent)
 
 	case action == "stop":
+		if exited := container.exited; exited != nil && container.Status == "running" {
+			// a job's process gets the signal, and the time to end
+			stopJob(container)
+			grace := 10 * time.Second
+			if seconds, err := strconv.Atoi(r.URL.Query().Get("t")); err == nil && seconds > 0 {
+				grace = time.Duration(seconds) * time.Second
+			}
+			e.mu.Unlock()
+			select {
+			case <-exited:
+			case <-time.After(grace):
+			case <-r.Context().Done():
+			}
+			e.mu.Lock()
+		}
 		e.stopping(container)
 		container.Status = "exited"
 		e.broadcast("container", "die", container.ID, nil)
@@ -641,6 +766,9 @@ func (e *Engine) containerRoute(w http.ResponseWriter, r *http.Request, rest str
 
 	case action == "exec":
 		e.createExec(w, r, container)
+
+	case action == "logs" && logDriver(container.Host) == "none":
+		writeError(w, http.StatusNotImplemented, "configured logging driver does not support reading")
 
 	case action == "logs":
 		e.mu.Unlock()
@@ -807,10 +935,22 @@ func (e *Engine) inspectVolume(w http.ResponseWriter, name string) {
 		writeError(w, http.StatusNotFound, "get "+name+": no such volume")
 		return
 	}
+	writeJSON(w, map[string]any{"Name": name, "Driver": "local", "Labels": labels, "Mountpoint": volumeDir(root, name)})
+}
+
+// VolumeDir is the directory a volume says it has on the host, under
+// VolumeRoot, as its inspect reports it.
+func (e *Engine) VolumeDir(name string) string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return volumeDir(e.VolumeRoot, name)
+}
+
+func volumeDir(root, name string) string {
 	if root == "" {
 		root = "/var/lib/docker/volumes"
 	}
-	writeJSON(w, map[string]any{"Name": name, "Driver": "local", "Labels": labels, "Mountpoint": root + "/" + name + "/_data"})
+	return root + "/" + name + "/_data"
 }
 
 // Fail makes requests whose "METHOD path" contains key fail with message, from
@@ -844,9 +984,38 @@ func omitEmptyMountFields(host map[string]any) {
 	}
 }
 
+// stopJob tells a job's process to stop, once. It is called with the engine
+// locked.
+func stopJob(c *Container) {
+	if c.stop == nil {
+		return
+	}
+	select {
+	case <-c.stop:
+	default:
+		close(c.stop)
+	}
+}
+
 // jobOf copies what OnJob may see of a container.
 func jobOf(c *Container) Job {
-	job := Job{Name: c.Name, Labels: maps.Clone(c.Labels), Host: c.Host, Files: maps.Clone(c.files)}
+	job := Job{Name: c.Name, Image: c.Image, Labels: maps.Clone(c.Labels), Host: c.Host, Files: maps.Clone(c.files), Stop: c.stop}
+	job.Hostname, _ = c.Config["Hostname"].(string)
+	if c.stdinR != nil {
+		job.Stdin = c.stdinR
+	}
+	stdout, stderr := &jobOutput{out: c.out, stream: 1}, &jobOutput{out: c.out, stream: 2}
+	if logDriver(c.Host) != "none" {
+		stdout.log, stderr.log = &liveLog{logs: c.logs, stream: 1}, &liveLog{logs: c.logs, stream: 2}
+	}
+	job.Stdout, job.Stderr = stdout, stderr
+	job.User, _ = c.Config["User"].(string)
+	if entrypoint, ok := c.Config["Entrypoint"].([]any); ok {
+		for _, arg := range entrypoint {
+			text, _ := arg.(string)
+			job.Entrypoint = append(job.Entrypoint, text)
+		}
+	}
 	if cmd, ok := c.Config["Cmd"].([]any); ok {
 		for _, arg := range cmd {
 			text, _ := arg.(string)
@@ -862,19 +1031,67 @@ func jobOf(c *Container) Job {
 	return job
 }
 
+// liveLog writes a running job's output to its log, a line at a time.
+type liveLog struct {
+	logs    *logBuffer
+	stream  byte
+	mu      sync.Mutex
+	partial []byte
+}
+
+func (l *liveLog) Write(data []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.partial = append(l.partial, data...)
+	for {
+		end := strings.IndexByte(string(l.partial), '\n')
+		if end < 0 {
+			return len(data), nil
+		}
+		l.logs.add(l.stream, string(l.partial[:end]))
+		l.partial = l.partial[end+1:]
+	}
+}
+
+// flush writes an unfinished last line.
+func (l *liveLog) flush() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.partial) > 0 {
+		l.logs.add(l.stream, string(l.partial))
+		l.partial = nil
+	}
+}
+
 // runJob runs a job container's work and ends it.
 func (e *Engine) runJob(c *Container, job Job) {
 	result := e.OnJob(job)
+	for _, out := range []io.Writer{job.Stdout, job.Stderr} {
+		if written, ok := out.(*jobOutput); ok && written.log != nil {
+			written.log.flush()
+		}
+	}
+	if c.stdinR != nil {
+		// what is still written to it has nowhere to go
+		c.stdinR.CloseWithError(errors.New("the container has exited"))
+	}
+	logged := logDriver(job.Host) != "none"
 	for _, out := range []struct {
 		stream byte
 		text   string
 	}{{1, result.Stdout}, {2, result.Stderr}} {
+		c.out.write(out.stream, []byte(out.text))
+		if !logged {
+			continue
+		}
 		for _, line := range strings.Split(strings.TrimSuffix(out.text, "\n"), "\n") {
 			if line != "" {
 				c.logs.add(out.stream, line)
 			}
 		}
 	}
+	// the attached clients see the end of the output with the process's
+	c.out.end()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	c.exitCode = result.Code

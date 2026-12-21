@@ -28,6 +28,10 @@ func newTestPanel(t testing.TB) (*Panel, *tests.TestApp, http.Handler) {
 
 	p := New(app, &Config{MasterKey: testutil.MasterKey, GRPCAddr: "127.0.0.1:0"}, testUI)
 	p.Register()
+	// what the panel would do later, such as its backup ten minutes after a
+	// change of its servers, does not run on the app torn down after the
+	// test: a run of the package can last longer than that
+	t.Cleanup(p.later.stop)
 
 	return p, app, testutil.Handler(t, app)
 }
@@ -117,6 +121,9 @@ func TestUINotBuilt(t *testing.T) {
 // TestStartingOpensNoBrowser guards against PocketBase's default installer, which
 // launches the default browser when no superuser exists yet.
 func TestStartingOpensNoBrowser(t *testing.T) {
+	// it migrates an app of its own from the start, the slowest work of the
+	// package under the race detector: beside the migrations' tests
+	t.Parallel()
 	// a plain app: the test app of PocketBase turns the installer off by itself
 	app := core.NewBaseApp(core.BaseAppConfig{DataDir: t.TempDir()})
 	if err := app.Bootstrap(); err != nil {

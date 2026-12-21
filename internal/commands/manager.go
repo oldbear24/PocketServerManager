@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
@@ -37,6 +39,15 @@ var ErrNotCancellable = errors.New("the command has already finished")
 // ErrUninterruptible is returned when a running command that must finish by itself is cancelled.
 var ErrUninterruptible = errors.New("the command is under way and cannot be interrupted")
 
+// ErrCancelRequested is returned when a command that its agent settles (see
+// Spec.SettledByAgent) is cancelled after it left the queue: the agent was
+// told to stop, and the command stays open until it reports how it ended.
+var ErrCancelRequested = errors.New("the agent was told to stop the command, and says how it ended")
+
+// cancelGrace is how long an agent has to report a command that it settles
+// once it was told to stop it.
+const cancelGrace = 5 * time.Minute
+
 // Options describes a new command.
 type Options struct {
 	// ID is the id of the new record; empty generates one. Knowing it up front lets
@@ -51,6 +62,9 @@ type Options struct {
 	Parent      string
 	Correlation string
 	Timeout     time.Duration
+	// QueueTimeout is how long the command may wait to be delivered, as for
+	// its resource; zero is the panel's queue TTL.
+	QueueTimeout time.Duration
 }
 
 // Enricher completes a command right before delivery with values that must not
@@ -77,9 +91,16 @@ type Manager struct {
 
 	enrichers map[string]Enricher
 	finishers map[string][]func(*core.Record)
+	starters  map[string][]func(*core.Record)
 
 	outputMu sync.Mutex
 	outputs  map[string]*commandOutput
+
+	// ending holds a lock per command while it ends: its final answer may
+	// come twice at once, as over a stream that dropped and over the one
+	// that replaced it, or in its agent's list of finished commands, and a
+	// command ends once, its finishers run once
+	ending sync.Map
 
 	// ReapInterval overrides how often timeouts are checked, in tests.
 	ReapInterval time.Duration
@@ -99,6 +120,7 @@ func NewManager(app core.App) *Manager {
 		streams:      make(map[string]*Stream),
 		enrichers:    make(map[string]Enricher),
 		finishers:    make(map[string][]func(*core.Record)),
+		starters:     make(map[string][]func(*core.Record)),
 		outputs:      make(map[string]*commandOutput),
 		ReapInterval: reapInterval,
 	}
@@ -117,6 +139,13 @@ func (m *Manager) RegisterEnricher(commandType string, enricher Enricher) {
 // OnFinish registers a callback for when a command of a type reaches a final state.
 func (m *Manager) OnFinish(commandType string, callback func(*core.Record)) {
 	m.finishers[commandType] = append(m.finishers[commandType], callback)
+}
+
+// OnStart registers a callback for when an agent says it started a command of
+// a type: once, as the command goes from dispatched to running. A command that
+// ends before the agent says it started has no start, only its finish.
+func (m *Manager) OnStart(commandType string, callback func(*core.Record)) {
+	m.starters[commandType] = append(m.starters[commandType], callback)
 }
 
 // Register binds the queue to the app's hooks.
@@ -154,7 +183,7 @@ func (m *Manager) Register() {
 		for _, field := range []string{
 			"status", "attempts", "last_sequence", "dispatched_at", "started_at", "finished_at",
 			"expires_at", "timeout_s", "progress", "result", "error", "requested_label", "host_name",
-			"resource", "correlation_id", "parent",
+			"resource", "correlation_id", "parent", "cancel_requested_at", "cancel_reason",
 		} {
 			e.Record.Set(field, nil)
 		}
@@ -309,6 +338,15 @@ func queueTTL(app core.App) time.Duration {
 
 // Create adds a command to the queue. It is how the panel's components create commands.
 func (m *Manager) Create(ctx context.Context, opts Options) (*core.Record, error) {
+	return m.CreateIn(ctx, m.app, opts)
+}
+
+// CreateIn adds a command to the queue within a transaction, the app that
+// RunInTransaction gives: the command is delivered once the transaction
+// commits, with what else it saved, such as the record that the command's
+// enricher checks it against (#30). A command is delivered as soon as it is
+// in the queue, so that record cannot be saved after it.
+func (m *Manager) CreateIn(ctx context.Context, app core.App, opts Options) (*core.Record, error) {
 	if opts.Command == nil {
 		return nil, errors.New("the command has no payload")
 	}
@@ -341,8 +379,11 @@ func (m *Manager) Create(ctx context.Context, opts Options) (*core.Record, error
 	if opts.Timeout > 0 {
 		record.Set("timeout_s", int(opts.Timeout.Seconds()))
 	}
+	if opts.QueueTimeout > 0 {
+		record.Set("expires_at", time.Now().UTC().Add(opts.QueueTimeout))
+	}
 
-	if err := m.app.SaveWithContext(ctx, record); err != nil {
+	if err := app.SaveWithContext(ctx, record); err != nil {
 		return nil, err
 	}
 
@@ -719,6 +760,12 @@ func (m *Manager) replay(stream *Stream) {
 			continue
 		}
 
+		// someone asked to stop it while its server was away: the agent is
+		// told now, and has its grace from now
+		stopping := !record.GetDateTime("cancel_requested_at").IsZero()
+		if stopping {
+			startGrace(record)
+		}
 		record.Set("attempts", record.GetInt("attempts")+1)
 		if err := m.app.Save(record); err != nil {
 			m.Log.Error("failed to count a replay", "command", record.Id, "error", err)
@@ -728,6 +775,11 @@ func (m *Manager) replay(stream *Stream) {
 		command.Deadline = timestamppb.New(record.GetDateTime("expires_at").Time())
 
 		stream.send(&agentv1.SubscribeCommandsResponse{Event: &agentv1.SubscribeCommandsResponse_Command{Command: command}})
+		if stopping {
+			stream.send(&agentv1.SubscribeCommandsResponse{Event: &agentv1.SubscribeCommandsResponse_Cancel{
+				Cancel: &agentv1.CommandCancel{CommandId: record.Id, Reason: record.GetString("cancel_reason")},
+			}})
+		}
 
 		if m.OnReplay != nil {
 			m.OnReplay()
@@ -778,7 +830,8 @@ func (m *Manager) settle(hostID string, finished *agentv1.FinishedCommand) {
 	if finished.GetResult() != nil {
 		result = finished.GetResult().AsMap()
 	}
-	m.finish(record, status, finished.GetError(), result)
+	status, message := settledByAgent(record, status, finished.GetError())
+	m.finish(record, status, message, result)
 }
 
 func statusOf(state agentv1.CommandState) string {
@@ -817,10 +870,13 @@ func (m *Manager) Update(hostID string, update *agentv1.ReportCommandUpdateReque
 	if isFinal(status) {
 		return status != schema.CommandSucceeded && status != schema.CommandFailed, nil
 	}
+	// someone asked to stop a command its agent settles: every answer says
+	// so again, in case the agent missed the cancel
+	cancelRequested := !record.GetDateTime("cancel_requested_at").IsZero()
 
 	// idempotent by id + sequence; a replay's final answer always counts
 	if update.GetSequence() <= uint64(record.GetInt("last_sequence")) && !update.GetDuplicate() { //nolint:gosec // never negative
-		return false, nil
+		return cancelRequested, nil
 	}
 
 	if len(update.GetOutput()) > 0 {
@@ -839,14 +895,16 @@ func (m *Manager) Update(hostID string, update *agentv1.ReportCommandUpdateReque
 		if update.GetResult() != nil {
 			result = update.GetResult().AsMap()
 		}
-		if update.GetProgress() != nil {
+		if update.GetProgress() != nil && !cancelRequested {
 			record.Set("progress", progressOf(update.GetProgress()))
 		}
-		m.finish(record, newStatus, update.GetError(), result)
+		newStatus, message := settledByAgent(record, newStatus, update.GetError())
+		m.finish(record, newStatus, message, result)
 		return false, nil
 	}
 
-	if status == schema.CommandDispatched {
+	started := status == schema.CommandDispatched
+	if started {
 		record.Set("started_at", types.NowDateTime())
 	}
 	record.Set("status", newStatus)
@@ -854,19 +912,102 @@ func (m *Manager) Update(hostID string, update *agentv1.ReportCommandUpdateReque
 		record.Set("progress", progressOf(update.GetProgress()))
 	}
 
-	return false, m.app.Save(record)
+	cancelRequested, err = m.saveUpdate(record)
+	if err != nil {
+		return false, err
+	}
+	if started {
+		for _, callback := range m.starters[record.GetString("type")] {
+			callback(record)
+		}
+	}
+	return cancelRequested, nil
 }
 
+// saveUpdate saves an agent's update onto the command as it is stored now,
+// in one transaction: a cancel asked for, even since the update read the
+// command, stays, with its deadline and its progress, which says the command
+// stops whatever step the agent is at. It tells whether a cancel was asked
+// for.
+func (m *Manager) saveUpdate(record *core.Record) (cancelRequested bool, err error) {
+	err = m.app.RunInTransaction(func(tx core.App) error {
+		stored, err := tx.FindRecordById(schema.Commands, record.Id)
+		if err != nil {
+			return err
+		}
+		if at := stored.GetDateTime("cancel_requested_at"); !at.IsZero() {
+			cancelRequested = true
+			for _, field := range []string{"cancel_requested_at", "cancel_reason", "progress", "expires_at"} {
+				record.Set(field, stored.Get(field))
+			}
+		}
+		return tx.Save(record)
+	})
+	return cancelRequested, err
+}
+
+// settledByAgent is the final state of a command as its agent reported it:
+// the agent's, but for a command someone asked to stop, which ends cancelled
+// with their reason, unless it had succeeded by then. The agent's result is
+// kept either way: it says what the agent did after the cancel.
+func settledByAgent(record *core.Record, status, message string) (string, string) {
+	if record.GetDateTime("cancel_requested_at").IsZero() || status == schema.CommandSucceeded {
+		return status, message
+	}
+	return schema.CommandCancelled, record.GetString("cancel_reason")
+}
+
+// progressOf is a command's progress as it is stored. How much of a step is
+// done is kept only when the agent counts it (#30): the progress of commands
+// that count nothing stays as it was.
 func progressOf(progress *agentv1.CommandProgress) map[string]any {
-	return map[string]any{
+	stored := map[string]any{
 		"step":    progress.GetStep(),
 		"message": progress.GetMessage(),
 		"percent": progress.GetPercent(),
 	}
+	if progress.GetDone() != 0 || progress.GetTotal() != 0 {
+		stored["done"] = progress.GetDone()
+		stored["total"] = progress.GetTotal()
+	}
+	if progress.GetUnit() != "" {
+		stored["unit"] = progress.GetUnit()
+	}
+	return stored
 }
 
-// finish moves a command to a final state and stores its output.
+// finish moves a command to a final state and stores its output, unless it
+// ended already.
 func (m *Manager) finish(record *core.Record, status, message string, result map[string]any) {
+	if !m.end(record, status, message, result) {
+		return
+	}
+
+	for _, callback := range m.finishers[record.GetString("type")] {
+		callback(record)
+	}
+
+	m.finishParent(record)
+
+	// a finished command may unblock the next one of the same resource
+	m.Kick(record.GetString("host"))
+}
+
+// end saves a command's final state and its output, and tells whether it
+// did: a command another answer ended meanwhile is left as it ended.
+func (m *Manager) end(record *core.Record, status, message string, result map[string]any) bool {
+	lock, _ := m.ending.LoadOrStore(record.Id, &sync.Mutex{})
+	mu := lock.(*sync.Mutex)
+	mu.Lock()
+	defer func() {
+		mu.Unlock()
+		// a later answer finds the final state saved, and needs no lock
+		m.ending.CompareAndDelete(record.Id, mu)
+	}()
+	if fresh, err := m.app.FindRecordById(schema.Commands, record.Id); err == nil && isFinal(fresh.GetString("status")) {
+		return false
+	}
+
 	record.Set("status", status)
 	record.Set("finished_at", types.NowDateTime())
 	if message != "" {
@@ -890,17 +1031,9 @@ func (m *Manager) finish(record *core.Record, status, message string, result map
 
 	if err := m.app.Save(record); err != nil {
 		m.Log.Error("failed to finish a command", "command", record.Id, "status", status, "error", err)
-		return
+		return false
 	}
-
-	for _, callback := range m.finishers[record.GetString("type")] {
-		callback(record)
-	}
-
-	m.finishParent(record)
-
-	// a finished command may unblock the next one of the same resource
-	m.Kick(record.GetString("host"))
+	return true
 }
 
 // finishParent settles a parent command once all of its children have finished.
@@ -940,7 +1073,10 @@ func (m *Manager) finishParent(record *core.Record) {
 	m.finish(parent, status, message, nil)
 }
 
-// Cancel stops a command. A queued one never runs; a running one is told to stop.
+// Cancel stops a command. A queued one never runs; a running one is told to
+// stop. One that its agent settles (see Spec.SettledByAgent) stays open once
+// it left the queue, until the agent reports how it ended, and Cancel
+// returns ErrCancelRequested; asking again tells the agent again.
 func (m *Manager) Cancel(id, reason string) error {
 	record, err := m.app.FindRecordById(schema.Commands, id)
 	if err != nil {
@@ -951,8 +1087,12 @@ func (m *Manager) Cancel(id, reason string) error {
 	if isFinal(status) {
 		return ErrNotCancellable
 	}
-	if spec, ok := Specs[record.GetString("type")]; ok && spec.Uninterruptible && status != schema.CommandQueued {
+	spec, known := Specs[record.GetString("type")]
+	if known && spec.Uninterruptible && status != schema.CommandQueued {
 		return ErrUninterruptible
+	}
+	if known && spec.SettledByAgent && status != schema.CommandQueued {
+		return m.requestCancel(record, reason)
 	}
 
 	m.finish(record, schema.CommandCancelled, reason, nil)
@@ -962,6 +1102,69 @@ func (m *Manager) Cancel(id, reason string) error {
 	}
 
 	return nil
+}
+
+// requestCancel marks a command its agent settles as asked to stop, once,
+// and tells the agent: it has cancelGrace left to report how it ended. Its
+// ordering key stays held until then. While its server is not connected,
+// the agent cannot be told: the command keeps its deadline, and its grace
+// starts once the agent is told, as it reconnects (see replay).
+func (m *Manager) requestCancel(record *core.Record, reason string) error {
+	err := m.app.RunInTransaction(func(tx core.App) error {
+		fresh, err := tx.FindRecordById(schema.Commands, record.Id)
+		if err != nil {
+			return err
+		}
+		if isFinal(fresh.GetString("status")) {
+			return ErrNotCancellable
+		}
+		changed := false
+		if fresh.GetDateTime("cancel_requested_at").IsZero() {
+			now := time.Now().UTC()
+			fresh.Set("cancel_requested_at", now)
+			fresh.Set("cancel_reason", cutReason(reason))
+			fresh.Set("progress", map[string]any{"step": "cancelling", "message": cutReason(reason), "percent": -1})
+			changed = true
+		}
+		if m.Connected(fresh.GetString("host")) && startGrace(fresh) {
+			changed = true
+		}
+		if changed {
+			if err := tx.Save(fresh); err != nil {
+				return err
+			}
+		}
+		record.Load(fresh.FieldsData())
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	m.tellAgentToStop(record, record.GetString("cancel_reason"))
+	return ErrCancelRequested
+}
+
+// startGrace moves the deadline of a command whose agent is told to stop to
+// at most cancelGrace away, and tells whether it moved it.
+func startGrace(record *core.Record) bool {
+	limit := time.Now().UTC().Add(cancelGrace)
+	if expires := record.GetDateTime("expires_at"); !expires.IsZero() && !expires.Time().After(limit) {
+		return false
+	}
+	record.Set("expires_at", limit)
+	return true
+}
+
+// cutReason keeps as much of a cancel's reason as its field holds.
+func cutReason(reason string) string {
+	if len(reason) <= 255 {
+		return reason
+	}
+	cut := 255
+	for cut > 0 && !utf8.RuneStart(reason[cut]) {
+		cut--
+	}
+	return reason[:cut]
 }
 
 func (m *Manager) tellAgentToStop(record *core.Record, reason string) {
@@ -1014,6 +1217,9 @@ func (m *Manager) Reap() {
 			message = "It did not finish in time."
 		case status == schema.CommandQueued:
 			message = "The server stayed offline, so the command was never delivered."
+		case !record.GetDateTime("cancel_requested_at").IsZero():
+			// it was told to stop, and never said how it ended
+			message = "The agent did not stop the command in time."
 		}
 
 		m.finish(record, schema.CommandTimedOut, message, nil)
@@ -1126,6 +1332,10 @@ func (m *Manager) BindRoutes(r *router.RouterGroup[*core.RequestEvent]) {
 		err := m.Cancel(e.Request.PathValue("id"), reason)
 		if errors.Is(err, ErrNotCancellable) || errors.Is(err, ErrUninterruptible) {
 			return e.BadRequestError(err.Error(), nil)
+		}
+		if errors.Is(err, ErrCancelRequested) {
+			// its agent says how it ended, which the command then shows
+			return e.JSON(http.StatusAccepted, map[string]any{"stopping": true})
 		}
 		if err != nil {
 			return e.NotFoundError("The command does not exist.", err)

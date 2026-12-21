@@ -4,7 +4,7 @@ Self-hosted control panel for a homelab or a few VPS: servers, Docker containers
 
 PocketCloud is a single Go binary built on [PocketBase](https://pocketbase.io) (embedded as a library) with a React UI. Every managed server runs a small **agent container** that dials out to the panel over gRPC with mutual TLS, so servers behind NAT need no open ports. Agent updates are done by a short-lived updater container with automatic rollback.
 
-> **Status: early development.** Milestones M0 to M3 of the [Roadmap](https://github.com/oldbear24/PocketServerManager/issues/40) are built. Servers connect with one command, report their state and containers, and run commands, with a full change audit and diagnostics (M0, M1). M2 adds container actions one at a time or in bulk, Compose stacks with revisions and import, live logs, metrics, a web terminal, the server page, and shared MariaDB and PostgreSQL servers with a database per application, which an application's own database server can move into and which are upgraded in place or, for a new PostgreSQL major version, by moving databases to a new server. M3 adds the edge proxy, static and PHP sites with the new-site wizard, scheduled tasks and outgoing mail, DNS providers, certificates from ACME (the panel's own included), and domains for containers and LAN names. All of it has run on a real Docker Engine in a cloud VM (amd64), together with enrollment and agent updates; it has not run on arm64 or behind NAT yet, and DNS providers and certificates have been tested only against fakes of the providers' APIs and against Pebble, Let's Encrypt's test CA. Of the backups (M4), targets are built; backup jobs, restores and the rest of M4, the alerts and hardening of M5 and the import from Coolify (M6) are still to come.
+> **Status: early development.** Milestones M0 to M3 of the [Roadmap](https://github.com/oldbear24/PocketServerManager/issues/40) are built. Servers connect with one command, report their state and containers, and run commands, with a full change audit and diagnostics (M0, M1). M2 adds container actions one at a time or in bulk, Compose stacks with revisions and import, live logs, metrics, a web terminal, the server page, and shared MariaDB and PostgreSQL servers with a database per application, which an application's own database server can move into and which are upgraded in place or, for a new PostgreSQL major version, by moving databases to a new server. M3 adds the edge proxy, static and PHP sites with the new-site wizard, scheduled tasks and outgoing mail, DNS providers, certificates from ACME (the panel's own included), and domains for containers and LAN names. All of it has run on a real Docker Engine in a cloud VM (amd64), together with enrollment and agent updates; it has not run on arm64 or behind NAT yet, and DNS providers and certificates have been tested only against fakes of the providers' APIs and against Pebble, Let's Encrypt's test CA. M4 adds backups with restic: jobs for volumes, directories, whole stacks and database dumps to S3, SFTP, a rest-server or a local disk, restores from snapshots, integrity checks, per-database backups with restore tests, and a backup of the panel itself. Of M5, the overview dashboard is built; alerts and notifications, search, roles and API tokens, the security review and the import from Coolify (M6) are still to come.
 
 <img src="design/screenshots/01-overview.png" width="860" alt="PocketCloud overview screen">
 
@@ -16,7 +16,7 @@ PocketCloud is a single Go binary built on [PocketBase](https://pocketbase.io) (
 - **PHP sites** – WordPress, Laravel or Nette in an isolated PHP-FPM container per site behind the same edge proxy; PHP 8.2–8.5, Composer builds, atomic releases, persistent data outside releases, cron, outgoing mail through a relay.
 - **Databases** – shared MariaDB and PostgreSQL servers per host, so apps don't each need their own instance; one database, one user and one private network per app, password rotation, Adminer on demand, per-database backups.
 - **Domains and TLS** – connect DNS providers (Cloudflare first); records and certificates (Let's Encrypt or ZeroSSL, HTTP-01 or DNS-01, wildcards) are created, renewed and pushed to the servers automatically. Containers get a domain through a `pocketcloud.domain` label.
-- **Backups** – restic jobs for volumes, folders and per-database dumps to S3/B2, SFTP or a backup server; retention, integrity checks, restore tests, and a backup of the panel itself.
+- **Backups** – restic jobs for volumes, folders, whole stacks and database dumps to S3/B2, SFTP, a rest-server or a local disk, on a schedule or a `pocketcloud.backup` label; retention, integrity checks, restore tests, and a backup of the panel itself.
 - **Overview and alerts** – what needs attention, the command queue, notifications via e-mail, ntfy, Gotify or webhooks.
 - **Diagnostics** – a PocketBase plugin with live gRPC connection health per agent, a message trace, agent self-checks, debug bundles and an optional Prometheus endpoint.
 - **Change audit** – every configuration change from the UI, the API or the PocketBase dashboard with author, source and field-level diff; append-only, hash-chained, exportable, with one-click revert.
@@ -31,6 +31,7 @@ Every action becomes a record in the `commands` collection – the command histo
 - [docs/architecture.md](docs/architecture.md) – components, enrollment, gRPC API, command lifecycle, Compose stacks, logs and terminal, metrics, sites/DNS/TLS flow, PHP sites, database servers, backups, diagnostics, change audit, security model
 - [docs/data-model.md](docs/data-model.md) – PocketBase collections, those built and those planned
 - [docs/migration-from-coolify.md](docs/migration-from-coolify.md) – how a Coolify installation moves to PocketCloud, by hand or with the importer
+- [docs/disaster-recovery.md](docs/disaster-recovery.md) – the panel's own backup and recovery kit, and bringing the panel back on a new machine without enrolling the servers again
 
 ## Design
 
@@ -62,6 +63,8 @@ bin/panel serve --dir dev-data/pb_data --master-key-file dev-data/master.key \
   --http 127.0.0.1:8090 --public-url http://127.0.0.1:8090 --grpc-addr 127.0.0.1:9443
 ```
 
+`keygen` is not a backup of the key: the recovery kit is (Settings › Recovery kit, see [docs/disaster-recovery.md](docs/disaster-recovery.md)). Never run `keygen` to bring a panel back: a new key opens nothing of the old one.
+
 The panel opens no browser by itself. On the first start its log prints a link with a one-time token: open it to create the first administrator. The panel listens on port 8090 for the UI and the API, and on port 9443 for agents. PocketBase's dashboard is at `/_/`; it needs a superuser, which you create with `bin/panel superuser upsert EMAIL PASSWORD`.
 
 | Flag | Environment variable | Default | Purpose |
@@ -73,6 +76,7 @@ The panel opens no browser by itself. On the first start its log prints a link w
 | `--grpc-public-addr` | `POCKETCLOUD_GRPC_PUBLIC_ADDR` | public URL's host + gRPC port | What agents dial |
 | `--https-addr` | `POCKETCLOUD_HTTPS_ADDR` | – | Serve the UI and the API over HTTPS here, with a certificate for the public URL's name from the ACME accounts; `--http` then answers HTTP-01 and redirects |
 | `--https-challenge` | `POCKETCLOUD_HTTPS_CHALLENGE` | `auto` | How the CA checks the panel's name: `auto`, `http-01` or `dns-01` |
+| `--expect-ca-pin` | `POCKETCLOUD_EXPECT_CA_PIN` | – | The pin (`sha256:…`) the internal CA must have: a start on empty or other volumes fails instead of making a new CA |
 | | `POCKETCLOUD_DIAGNOSTICS` | on | `0` turns the diagnostics plugin off |
 | | `POCKETCLOUD_METRICS_TOKEN` | – | Enables the Prometheus endpoint `/metrics` with this bearer token |
 
@@ -83,9 +87,12 @@ Behind a reverse proxy the panel speaks plain HTTP, as above. Without one it can
 ```sh
 docker run -d --name pocketcloud-panel -p 80:8090 -p 443:8443 -p 9443:9443 \
   -e POCKETCLOUD_HTTPS_ADDR=0.0.0.0:8443 -e POCKETCLOUD_PUBLIC_URL=https://panel.example.com \
+  -e POCKETCLOUD_EXPECT_CA_PIN=sha256:… \
   -v pocketcloud:/data -v /srv/master.key:/run/secrets/pocketcloud-master-key:ro \
   ghcr.io/oldbear24/pocketcloud-panel
 ```
+
+Leave `POCKETCLOUD_EXPECT_CA_PIN` out on the very first start, which makes the internal CA; from then on give it the pin that Settings › Recovery kit shows, so that a start on empty or other volumes fails instead of making a CA no server trusts. Back the panel up and keep its recovery kit as [docs/disaster-recovery.md](docs/disaster-recovery.md) says.
 
 Port 80 must reach the panel's `--http` address for HTTP-01, or the name's zone must be in a connected DNS provider for `--https-challenge dns-01`. The certificate's state and errors are on Domains & TLS, marked *The panel*. Agents are not affected: the gRPC gateway on 9443 keeps the internal CA ([ADR 0007](docs/adr/0007-the-gateway-keeps-the-internal-ca.md)). The install command (`curl https://panel.example.com/api/pc/install.sh`) works once the certificate is issued.
 

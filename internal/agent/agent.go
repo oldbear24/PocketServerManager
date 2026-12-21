@@ -27,6 +27,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentv1 "github.com/oldbear24/PocketServerManager/gen/go/pocketcloud/agent/v1"
+	"github.com/oldbear24/PocketServerManager/internal/backup"
 	"github.com/oldbear24/PocketServerManager/internal/dockerapi"
 	"github.com/oldbear24/PocketServerManager/internal/updater"
 	"github.com/oldbear24/PocketServerManager/internal/version"
@@ -89,6 +90,23 @@ type Agent struct {
 	edgeLatency map[string]hostHistogram
 	// tasks are the scheduled tasks running now, by id: one run at a time (#51)
 	tasks sync.Map
+	// claims are the volumes and folders backups read and restores write
+	// now (#30)
+	claims dataClaims
+	// restoring are the containers restores hold stopped (#30)
+	restoring restoringSet
+	// LiveUpload opens a client of its own connection to the panel, for a
+	// download that streams for hours, and a function that closes it (#30).
+	// Tests, which have no panel to dial, replace it.
+	LiveUpload func(ctx context.Context) (agentv1.AgentServiceClient, func(), error)
+	// RestoreVerifyWait, when set, is how long after starting them again a
+	// restore looks whether the containers stayed up: 10 seconds unless set.
+	// Tests, which wait for each restore, shorten it.
+	RestoreVerifyWait time.Duration
+	// PanelFetchWaits, when set, are the waits before each resume of a
+	// fetch of the panel's copy that broke off, one per resume: 2, 5 and
+	// 10 seconds unless set (#32). Tests shorten them.
+	PanelFetchWaits []time.Duration
 
 	lastRTT  atomic.Int64
 	lastSkew atomic.Int64
@@ -144,6 +162,10 @@ func (a *Agent) Run(ctx context.Context) error {
 	a.removeStaleAdminers(ctx)
 	a.cleanupSiteJobs(ctx)
 	a.cleanupBackupJobs(ctx)
+	// once the jobs of the restores that ended with the agent are gone
+	a.finishInterruptedRestores(ctx)
+	// before a command of this agent stages a dump of its own (#53)
+	a.removeStagedDumps(ctx)
 
 	// the edge keeps serving without the panel; one that is gone comes back
 	go a.restoreEdge(ctx)
@@ -272,14 +294,9 @@ func (a *Agent) session(parent context.Context) error {
 
 	self := a.ownContainerID(ctx)
 
-	capabilities := a.Executor.Capabilities()
-	if a.Config.HostShell {
-		capabilities = append(capabilities, capabilityHostShell)
-	}
-
 	stream, err := client.SubscribeCommands(ctx, &agentv1.SubscribeCommandsRequest{
 		AgentVersion:     version.Version,
-		Capabilities:     capabilities,
+		Capabilities:     a.capabilities(),
 		RecentlyFinished: a.store.recentlyFinished(),
 		ImageDigest:      a.ownImageDigest(ctx),
 		ContainerId:      self,
@@ -338,6 +355,21 @@ func (a *Agent) session(parent context.Context) error {
 	}
 
 	return err
+}
+
+// capabilities are what the agent tells the panel it can do: the command
+// types it runs, and pseudo-capabilities next to them. Capabilities gate
+// command types only, so a field of a command an older agent would refuse
+// is said this way: backup.run.panel, a backup run of the panel's copy
+// (#32), and backup.database, a run's extra tags, site_dir and excludes, a
+// restore into a database and a dump converted to SQL (#53), always;
+// host_shell only when this server opted in.
+func (a *Agent) capabilities() []string {
+	capabilities := append(a.Executor.Capabilities(), backup.CapabilityPanel, backup.CapabilityDatabase)
+	if a.Config.HostShell {
+		capabilities = append(capabilities, capabilityHostShell)
+	}
+	return capabilities
 }
 
 func (a *Agent) receiveLoop(stream agentv1.AgentService_SubscribeCommandsClient) error {

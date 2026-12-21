@@ -1,7 +1,10 @@
-import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { DatabaseBackup, KeyRound, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import type { RecordModel } from "pocketbase";
+import { lazy, Suspense, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { Link, useSearchParams } from "react-router-dom";
 
+import { CommandOutput } from "../components/CommandOutput";
 import { PageHead } from "../components/Layout";
 import { useToast } from "../components/toast";
 import {
@@ -11,11 +14,31 @@ import {
   ConfirmDialog,
   EmptyState,
   Field,
+  IssueBanner,
   ProgressBar,
   StatusPill,
 } from "../components/ui";
 import { errorMessage } from "../lib/api";
 import { hasRole, useAuth } from "../lib/auth";
+import {
+  checkFields,
+  defaultGroups,
+  openChecksFilter,
+  restoreTestFields,
+  restoreTestsFilter,
+  unverifiedFilter,
+  type BackupCheck,
+  type CheckSettingsRecord,
+} from "../lib/backupChecks";
+import { runFields, runsSince, type BackupJob, type BackupRun } from "../lib/backupJobs";
+import {
+  draftRecord,
+  openRestoreFilter,
+  restoreOpen,
+  snapshotSources,
+  startedRestoresFilter,
+  type BackupRestore,
+} from "../lib/backupRestores";
 import {
   anyCredential,
   backupsApi,
@@ -27,6 +50,7 @@ import {
   parseDays,
   requiredFields,
   sameHostKeys,
+  serverOption,
   targetConfig,
   targetCredentials,
   targetKept,
@@ -39,33 +63,408 @@ import {
   type TargetForm,
 } from "../lib/backups";
 import { formatRelative } from "../lib/format";
-import { useLiveList, useNow } from "../lib/realtime";
-import type { Host } from "../lib/types";
+import { useMounted } from "../lib/mounted";
+import { pb } from "../lib/pb";
+import { useLiveList, useLiveRecords, useNow } from "../lib/realtime";
+import type { Alert, Host } from "../lib/types";
+import { FailureBanners } from "./BackupFailures";
+import { IntegrityDrawer, IntegrityLine, openCheckOf } from "./BackupIntegrity";
+import { BackupSummary, JobDialog, JobsCard, type StackName } from "./BackupJobs";
+import { RestoreTestDrawer, RestoreTestsCard } from "./BackupRestoreTests";
+import { RecentRestores, SnapshotsCard } from "./BackupSnapshots";
+import { PanelJobSetup } from "./PanelJobDialog";
 
-/** Backups (#28): where they go, for now. Jobs, snapshots and restores come
- * with later issues. */
+// the restore drawer, with its file browser, loads when it opens
+const RestoreDrawer = lazy(() =>
+  import("./BackupRestore").then((module) => ({ default: module.RestoreDrawer })),
+);
+
+/** Backups: the summary of the last 14 days, the jobs (#29), the snapshots
+ * of the job picked and their restores (#30), and the targets they go to
+ * (#28). Which job and target are picked, and the restore shown, are kept
+ * in the address: ?job=&target=&restore= (new, or a restore's id), with the
+ * snapshot to restore and whether to browse it first. */
 export function BackupsPage() {
   const { t } = useTranslation();
   const { user } = useAuth();
   const isAdmin = hasRole(user, "admin");
+  const canRun = hasRole(user, "operator");
+  const now = useNow(30_000);
+  const [params, setParams] = useSearchParams();
   const targets = useLiveList<BackupTarget>("backup_targets", { sort: "name" });
   const hosts = useLiveList<Host>("hosts", { sort: "name" });
+  // a job per database of a shared server (#53): more than a list's default
+  const jobs = useLiveList<BackupJob>("backup_jobs", { sort: "name", perPage: 500 });
+  const stacks = useLiveList<StackName & RecordModel>("stacks", {
+    sort: "name",
+    fields: "id,collectionId,collectionName,name,host",
+    perPage: 500,
+  });
+  // the runs of the last 14 days, and a day more for any time zone
+  const since = runsSince(now);
+  const runs = useLiveRecords<BackupRun>("backup_runs", {
+    filter: pb.filter("created >= {:since}", { since }),
+    // for the runs' index of created, which serves the read only so sorted
+    sort: "created",
+    fields: runFields,
+  });
+  // the integrity checks under way, and the targets an alert says are not
+  // verified (#31)
+  const openChecks = useLiveList<BackupCheck>("backup_checks", {
+    filter: openChecksFilter,
+    fields: checkFields,
+    sort: "-created",
+    perPage: 100,
+  });
+  const unverified = useLiveList<Alert>("alerts", { filter: unverifiedFilter, perPage: 200 });
+  // the database jobs' restore tests, newest first (#53)
+  const testList = useLiveList<BackupCheck>("backup_checks", {
+    filter: restoreTestsFilter,
+    fields: restoreTestFields,
+    sort: "-created",
+    perPage: 500,
+  });
+  const tests = testList.items.filter((check) => check.kind === "restore_test");
+  const failedTests = useLiveList<Alert>("alerts", {
+    filter: "status != 'resolved' && rule = 'backup_restore_test_failed'",
+    perPage: 200,
+  });
+  // each target's newest check, for the group it read and when it ended
+  const lastIds = targets.items.map((target) => target.last_check).filter(Boolean);
+  const lastChecks = useLiveList<BackupCheck>("backup_checks", {
+    filter: lastIds.map((id) => pb.filter("id = {:id}", { id })).join(" || "),
+    fields: checkFields,
+    perPage: 200,
+    enabled: lastIds.length > 0,
+  });
+  // how many groups a check reads the data packs in
+  const settings = useLiveList<CheckSettingsRecord>("settings", {
+    fields:
+      "id,collectionId,collectionName,backup_check_schedule,backup_check_groups,restore_test_schedule",
+    perPage: 1,
+  });
+  const groups = settings.items[0]?.backup_check_groups ?? defaultGroups;
+  // when the restore tests run (#53); undefined until known, or on an older panel
+  const testSchedule = settings.items[0]?.restore_test_schedule;
+  // "new", or the id of the job being changed
+  const [dialog, setDialog] = useState<string | null>(null);
+  const edited = jobs.items.find((job) => job.id === dialog);
+  // the panel's own backup (#32): its job, set up or changed at ?setup=panel,
+  // where its alert links, and whether its recovery kit's reminder is open;
+  // the dialog waits for the jobs, as it sets the job up only while there
+  // is none and changes it otherwise
+  const panelJob = jobs.items.find((item) => item.source_kind === "panel") ?? null;
+  const settingUp = isAdmin && params.get("setup") === "panel" && !jobs.loading && !jobs.error;
+  const kitAlerts = useLiveList<Alert>("alerts", {
+    filter: pb.filter("rule = {:rule} && status != 'resolved'", { rule: "recovery_kit" }),
+    perPage: 1,
+    enabled: isAdmin,
+  });
+  const kitOpen = kitAlerts.items.some(
+    (alert) => alert.rule === "recovery_kit" && alert.status !== "resolved",
+  );
+  // without a server there is nothing to enroll again
+  const panelMissing =
+    isAdmin && !jobs.loading && !jobs.error && panelJob === null && hosts.items.length > 0;
+
+  // the first job is picked until one is
+  const job = jobs.items.find((item) => item.id === params.get("job")) ?? jobs.items[0] ?? null;
+  const sources = job ? snapshotSources(job, targets.items, runs.items) : [];
+  const source =
+    sources.find((item) => item.target.id === params.get("target")) ?? sources[0] ?? null;
+  // operators read the job's restores: the newest that were started, as a
+  // draft is someone's own, in their drawer, and the one under way, which
+  // newer records never push out
+  const restores = useLiveList<BackupRestore>("backup_restores", {
+    filter: job ? startedRestoresFilter(job.id) : undefined,
+    sort: "-created",
+    perPage: 5,
+    enabled: canRun && job !== null,
+  });
+  const underWay = useLiveList<BackupRestore>("backup_restores", {
+    filter: job ? openRestoreFilter(job.id) : undefined,
+    sort: "-created",
+    perPage: 1,
+    enabled: canRun && job !== null,
+  });
+  const ours = (items: BackupRestore[]) =>
+    canRun && job ? items.filter((item) => item.job === job.id && !draftRecord(item)) : [];
+  const open =
+    ours(underWay.items).find((item) => restoreOpen(item) && item.mode !== "download") ?? null;
+  const newest = ours(restores.items);
+  const started = open && !newest.some((item) => item.id === open.id) ? [...newest, open] : newest;
+  const restoring = params.get("restore") ?? "";
+  // the target whose integrity checks are shown: ?check=<target>
+  const checked = targets.items.find((target) => target.id === params.get("check")) ?? null;
+  // the output shown under the problems: a run's log, ?output=<command>
+  const output = params.get("output") ?? "";
+  // a restore test whose details are shown: ?test=<check> (#53)
+  const testing = params.get("test") ?? "";
+
+  const pick = (values: Record<string, string>) =>
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        for (const [key, value] of Object.entries(values)) {
+          if (value) {
+            next.set(key, value);
+          } else {
+            next.delete(key);
+          }
+        }
+        return next;
+      },
+      { replace: true },
+    );
 
   return (
     <>
-      <PageHead title={t("nav.backups")} description={t("backups.lead")} />
-      {targets.error ? (
-        <Banner tone="err">{errorMessage(targets.error)}</Banner>
-      ) : (
-        <TargetsCard
+      <PageHead
+        title={t("nav.backups")}
+        description={t("backups.lead")}
+        actions={
+          (canRun || isAdmin) && (
+            <>
+              {canRun && (
+                <Button onClick={() => pick({ restore: "new", snapshot: "", browse: "" })}>
+                  {t("backups.restoreFromBackup")}
+                </Button>
+              )}
+              {isAdmin && (
+                <Button variant="primary" onClick={() => setDialog("new")}>
+                  <Plus size={16} aria-hidden="true" /> {t("backups.job.new")}
+                </Button>
+              )}
+            </>
+          )
+        }
+      />
+      <BackupSummary
+        jobs={jobs.items}
+        runs={runs.items}
+        targets={targets.items}
+        hosts={hosts.items}
+        unverified={unverified.items}
+        openChecks={openChecks.items}
+        now={now}
+        tests={tests}
+        testSchedule={testSchedule}
+      />
+      {(panelMissing || (isAdmin && kitOpen)) && (
+        <div className="failure-banners">
+          {panelMissing && (
+            <IssueBanner
+              id="panel-backup-missing"
+              tone="warn"
+              icon={<DatabaseBackup size={18} />}
+              title={t("backups.panel.missingTitle")}
+              meta={t("backups.panel.missingText")}
+              actions={
+                <Button size="small" variant="warning" onClick={() => pick({ setup: "panel" })}>
+                  {t("backups.panel.setUp")}
+                </Button>
+              }
+            />
+          )}
+          {isAdmin && kitOpen && (
+            <IssueBanner
+              id="panel-recovery-kit"
+              tone="warn"
+              icon={<KeyRound size={18} />}
+              title={t("backups.panel.kitTitle")}
+              meta={t("backups.panel.kitText")}
+              actions={
+                <Link className="button small" to="/settings#recovery-kit">
+                  {t("backups.panel.kitAction")}
+                </Link>
+              }
+            />
+          )}
+        </div>
+      )}
+      <FailureBanners
+        jobs={jobs.items}
+        runs={runs.items}
+        targets={targets.items}
+        hosts={hosts.items}
+        now={now}
+        canRun={canRun}
+        onShowLog={(command) => pick({ output: command })}
+        onDetails={(target) => pick({ check: target.id })}
+        restoreTestAlerts={failedTests.items}
+        onShowTests={() =>
+          document.getElementById("restore-tests")?.scrollIntoView?.({ behavior: "smooth" })
+        }
+      />
+      {output && (
+        <CommandOutput
+          key={output}
+          commandId={output}
+          title={outputTitle(t, output, runs.items, jobs.items, targets.items, [
+            ...openChecks.items,
+            ...lastChecks.items,
+          ])}
+          onClose={() => pick({ output: "" })}
+        />
+      )}
+      <JobsCard
+        jobs={jobs.items}
+        runs={runs.items}
+        targets={targets.items}
+        hosts={hosts.items}
+        stacks={stacks.items}
+        loading={jobs.loading}
+        error={jobs.error || runs.error}
+        now={now}
+        canRun={canRun}
+        isAdmin={isAdmin}
+        selected={job?.id}
+        onSelect={(item) => pick({ job: item.id, target: "" })}
+        onAdd={() => setDialog("new")}
+        onEdit={(item) => setDialog(item.id)}
+        tests={tests}
+      />
+      <div className="columns">
+        {job && (
+          <div className="column-wide">
+            <SnapshotsCard
+              job={job}
+              sources={sources}
+              target={source?.target ?? null}
+              hosts={hosts.items}
+              runs={runs.items}
+              now={now}
+              canRestore={canRun}
+              open={open}
+              onTarget={(id) => pick({ target: id })}
+              onRestore={(snapshot) => pick({ restore: "new", snapshot: snapshot.id, browse: "" })}
+              onFiles={(snapshot) => pick({ restore: "new", snapshot: snapshot.id, browse: "1" })}
+              onShowRestore={(id) => pick({ restore: id })}
+            />
+            <RecentRestores
+              restores={started}
+              hosts={hosts.items}
+              now={now}
+              onShow={(id) => pick({ restore: id })}
+            />
+          </div>
+        )}
+        <div className="column-side">
+          {targets.error ? (
+            <Banner tone="err">{errorMessage(targets.error)}</Banner>
+          ) : (
+            <TargetsCard
+              targets={targets.items}
+              hosts={hosts.items}
+              loading={targets.loading}
+              isAdmin={isAdmin}
+              openChecks={openChecks.items}
+              lastChecks={lastChecks.items}
+              groups={groups}
+              onDetails={(target) => pick({ check: target.id })}
+            />
+          )}
+          <RestoreTestsCard
+            jobs={jobs.items}
+            tests={tests}
+            schedule={testSchedule}
+            now={now}
+            onShow={(test) => pick({ test: test.id })}
+          />
+        </div>
+      </div>
+      {testing && (
+        <RestoreTestDrawer
+          key={testing}
+          id={testing}
+          jobs={jobs.items}
+          targets={targets.items}
+          now={now}
+          canRun={canRun}
+          onClose={() => pick({ test: "" })}
+        />
+      )}
+      {checked && (
+        <IntegrityDrawer
+          key={checked.id}
+          target={checked}
+          host={hosts.items.find((host) => host.id === checked.host)}
+          openChecks={openChecks.items}
+          groups={groups}
+          now={now}
+          isAdmin={isAdmin}
+          canRun={canRun}
+          onClose={() => pick({ check: "" })}
+        />
+      )}
+      {canRun && restoring && (
+        <Suspense fallback={null}>
+          <RestoreDrawer
+            jobs={jobs.items}
+            targets={targets.items}
+            hosts={hosts.items}
+            runs={runs.items}
+            stacks={stacks.items}
+            start={{
+              job: job?.id,
+              target: source?.target.id,
+              snapshot: params.get("snapshot") ?? undefined,
+              restore: restoring,
+              browse: params.get("browse") === "1",
+            }}
+            onRecord={(id) => pick({ restore: id ?? "new", browse: "" })}
+            onClose={() => pick({ restore: "", snapshot: "", browse: "" })}
+          />
+        </Suspense>
+      )}
+      {(dialog === "new" || (edited && edited.source_kind !== "panel")) && (
+        <JobDialog
+          key={edited?.id ?? "new"}
+          job={edited ?? null}
           targets={targets.items}
           hosts={hosts.items}
-          loading={targets.loading}
-          isAdmin={isAdmin}
+          stacks={stacks.items}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {(settingUp || edited?.source_kind === "panel") && (
+        <PanelJobSetup
+          panelJob={panelJob}
+          targets={targets.items}
+          hosts={hosts.items}
+          onClose={() => {
+            setDialog(null);
+            pick({ setup: "" });
+          }}
         />
       )}
     </>
   );
+}
+
+/** What a command's output is the log of: a run of a job to a target, or a
+ * target's integrity check. */
+function outputTitle(
+  t: (key: string, options?: Record<string, unknown>) => string,
+  command: string,
+  runs: BackupRun[],
+  jobs: BackupJob[],
+  targets: BackupTarget[],
+  checks: BackupCheck[],
+): string {
+  const name = (id: string) => targets.find((target) => target.id === id)?.name ?? "–";
+  const run = runs.find((item) => item.command === command);
+  if (run) {
+    return t("backups.failure.logTitle", {
+      job: jobs.find((job) => job.id === run.job)?.name ?? "–",
+      target: name(run.target),
+    });
+  }
+  const check = checks.find((item) => item.command === command);
+  if (check) {
+    return t("backups.integrity.logTitle", { name: name(check.target) });
+  }
+  return t("command.output");
 }
 
 /** The targets as the design lists them: name and usage, where it is, a bar
@@ -76,11 +475,23 @@ export function TargetsCard({
   hosts,
   loading,
   isAdmin,
+  openChecks = [],
+  lastChecks = [],
+  groups = defaultGroups,
+  onDetails = () => {},
 }: {
   targets: BackupTarget[];
   hosts: Host[];
   loading: boolean;
   isAdmin: boolean;
+  /** the integrity checks queued or running (#31) */
+  openChecks?: BackupCheck[];
+  /** the targets' newest checks */
+  lastChecks?: BackupCheck[];
+  /** how many groups a check reads the data packs in */
+  groups?: number;
+  /** shows a target's integrity checks */
+  onDetails?: (target: BackupTarget) => void;
 }) {
   const { t } = useTranslation();
   const toast = useToast();
@@ -158,8 +569,20 @@ export function TargetsCard({
               <TargetItem
                 key={target.id}
                 target={target}
-                server={hosts.find((host) => host.id === target.host)?.name}
+                host={hosts.find((host) => host.id === target.host)}
                 now={now}
+                integrity={
+                  <IntegrityLine
+                    target={target}
+                    host={hosts.find((host) => host.id === target.host)}
+                    open={openCheckOf(target, openChecks)}
+                    last={lastChecks.find((check) => check.id === target.last_check) ?? null}
+                    groups={groups}
+                    now={now}
+                    isAdmin={isAdmin}
+                    onDetails={() => onDetails(target)}
+                  />
+                }
                 actions={
                   isAdmin && (
                     <div className="row-actions">
@@ -222,16 +645,20 @@ export function TargetsCard({
 
 function TargetItem({
   target,
-  server,
+  host,
   now,
+  integrity,
   actions,
 }: {
   target: BackupTarget;
-  server: string | undefined;
+  host: Host | undefined;
   now: number;
+  /** its integrity line (#31) */
+  integrity: ReactNode;
   actions: ReactNode;
 }) {
   const { t } = useTranslation();
+  const server = host?.name;
   const usage = targetUsage(target);
   const status = target.status || "pending";
   const titleId = `target-${target.id}-name`;
@@ -280,34 +707,35 @@ function TargetItem({
       {(status === "failed" || status === "pending") && target.last_error && (
         <pre className={`backup-target-error ${status}`}>{target.last_error}</pre>
       )}
+      {integrity}
     </li>
   );
 }
 
-/** A server that cannot answer now, marked in a list to choose from. */
-function serverOption(host: Host, offline: string) {
-  return host.status === "online" || host.status === "degraded"
-    ? host.name
-    : `${host.name} (${offline})`;
-}
-
-/** The server whose agent runs restic for a target. */
-function ServerField({
+/** The server whose agent runs restic for a target, or that a restore
+ * writes on. A server that `unavailable` names cannot be chosen. */
+export function ServerField({
+  id = "target-host",
+  label,
   hosts,
   value,
   onChange,
   hint,
+  unavailable,
 }: {
+  id?: string;
+  label?: string;
   hosts: Host[];
   value: string;
   onChange: (value: string) => void;
-  hint: string;
+  hint: ReactNode;
+  unavailable?: (host: Host) => boolean;
 }) {
   const { t } = useTranslation();
   return (
-    <Field label={t("backups.server")} htmlFor="target-host">
+    <Field label={label ?? t("backups.server")} htmlFor={id}>
       <select
-        id="target-host"
+        id={id}
         className="input"
         required
         value={value}
@@ -315,7 +743,7 @@ function ServerField({
       >
         {value === "" && <option value="">{t("backups.chooseServer")}</option>}
         {hosts.map((item) => (
-          <option key={item.id} value={item.id}>
+          <option key={item.id} value={item.id} disabled={unavailable?.(item)}>
             {serverOption(item, t("backups.serverOffline"))}
           </option>
         ))}
@@ -530,18 +958,6 @@ function DaysField({
       <p className="muted small">{t("backups.hint.immutableDays")}</p>
     </Field>
   );
-}
-
-/** Whether the dialog is still on the page when a long request returns. */
-function useMounted() {
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  return mounted;
 }
 
 /** Adds a target: the panel checks it, then the agent of its server opens the
