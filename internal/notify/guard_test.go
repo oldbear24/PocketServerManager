@@ -1,10 +1,13 @@
 package notify
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/netip"
+	"strings"
 	"testing"
+	"time"
 )
 
 // TestAllowedAddresses is the address policy of the HTTP channels:
@@ -113,5 +116,66 @@ func TestTheClientHasNoProxyAndFollowsNoRedirect(t *testing.T) {
 	}
 	if client.Timeout != clientTimeout || transport.ResponseHeaderTimeout != responseHeaderTimeout || transport.TLSHandshakeTimeout != tlsHandshakeTimeout {
 		t.Errorf("timeouts: %v %v %v", client.Timeout, transport.ResponseHeaderTimeout, transport.TLSHandshakeTimeout)
+	}
+}
+
+// TestANameThatRebindsToLoopbackIsRefusedAtTheDial: the name resolved to a
+// public address as the channel was saved, and to 127.0.0.1 at the send.
+// The dialer sees the address it dials, and the receiver there gets
+// nothing; with the tests' loopback seam the same send goes through, so it
+// is the guard that stopped it.
+func TestANameThatRebindsToLoopbackIsRefusedAtTheDial(t *testing.T) {
+	rec := newReceiver(t)
+	dns := newFakeDNS(t, "93.184.215.14")
+	network := Network{resolver: dns.resolver()}
+	config := configJSON(t, WebhookConfig{URL: "http://rebind.example:" + port(t, rec.URL) + "/hook", Secret: strings.Repeat("s", 48)})
+
+	normalized, _, err := ValidateConfig(context.Background(), KindWebhook, config, true, network)
+	if err != nil {
+		t.Fatalf("a public address at the save: %v", err)
+	}
+	if dns.asked.Load() == 0 {
+		t.Fatal("the save did not resolve the name")
+	}
+
+	dns.address.Store("127.0.0.1")
+	channel := Channel{ID: "ch1", Name: "Hook", Kind: KindWebhook, Config: normalized, AllowPrivate: true}
+	failure := mustFail(t, Send(context.Background(), channel, opened(sampleAlert()), network))
+	if !failure.Permanent || failure.Reason != "rebind.example resolves to 127.0.0.1, an address PocketCloud never sends notifications to." {
+		t.Errorf("failure: %+v", failure)
+	}
+	if got := rec.got(); len(got) != 0 {
+		t.Fatalf("the receiver got %d requests", len(got))
+	}
+
+	network.AllowLoopback = true
+	if err := Send(context.Background(), channel, opened(sampleAlert()), network); err != nil {
+		t.Fatalf("with the loopback seam: %v", err)
+	}
+	rec.only(t)
+}
+
+// TestAPrivateAddressNeedsTheOptInAtTheDial: a name that resolves to a LAN
+// address is refused at the dial without allow_private, with the sentence
+// that says how to reach it, and is dialled with it.
+func TestAPrivateAddressNeedsTheOptInAtTheDial(t *testing.T) {
+	dns := newFakeDNS(t, "10.0.0.5")
+	network := Network{resolver: dns.resolver()}
+	config := configJSON(t, WebhookConfig{URL: "https://lan.example:8443/hook?key=abc123", Secret: strings.Repeat("s", 48)})
+	channel := Channel{ID: "ch1", Name: "LAN", Kind: KindWebhook, Config: config}
+
+	failure := mustFail(t, Send(context.Background(), channel, opened(sampleAlert()), network))
+	if !failure.Permanent || failure.Reason != "lan.example resolves to a private address (10.0.0.5); allow private addresses for this channel to reach it." {
+		t.Errorf("without allow_private: %+v", failure)
+	}
+
+	// allowed, it is dialled: 10.0.0.5:8443 does not answer here, which is
+	// a failure of the network, tried again, and no refusal
+	channel.AllowPrivate = true
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	failure = mustFail(t, Send(ctx, channel, opened(sampleAlert()), network))
+	if failure.Permanent || strings.Contains(failure.Reason, "private address") {
+		t.Errorf("with allow_private: %+v", failure)
 	}
 }

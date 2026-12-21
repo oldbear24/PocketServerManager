@@ -14,8 +14,8 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/json"
-	"errors"
 	"net"
+	"slices"
 	"time"
 )
 
@@ -185,9 +185,32 @@ type Network struct {
 }
 
 // Send delivers one message through one channel, within ctx: the
-// dispatcher gives each send 15 seconds. Any failure is a *Failure.
+// dispatcher gives each send 15 seconds. Any failure is a *Failure, which
+// says whether to try again: a network's trouble, a 5xx, 408, 425, 429 and
+// an SMTP 4xx may pass, with the Retry-After the server asked for; a
+// redirect, another 4xx, an address the channel may not reach, a
+// configuration that is not valid and an SMTP 5xx will not. A send that
+// the cancellation of ctx ended fails too: the caller, which cancelled it,
+// tells it apart by its context. A zero SentAt is now.
 func Send(ctx context.Context, channel Channel, message Message, network Network) error {
-	return errors.ErrUnsupported
+	if message.SentAt.IsZero() {
+		message.SentAt = time.Now()
+	}
+	var failure *Failure
+	switch channel.Kind {
+	case KindNtfy:
+		failure = sendNtfy(ctx, channel, message, network)
+	case KindGotify:
+		failure = sendGotify(ctx, channel, message, network)
+	case KindWebhook:
+		failure = sendWebhook(ctx, channel, message, network)
+	default:
+		failure = &Failure{Reason: "The channel's kind is not known.", Permanent: true}
+	}
+	if failure != nil {
+		return failure
+	}
+	return nil
 }
 
 // ValidateConfig checks a channel's configuration as an admin saves it, the
@@ -231,4 +254,25 @@ func encodeJSON(value any) ([]byte, error) {
 		return nil, err
 	}
 	return bytes.TrimSuffix(buffer.Bytes(), []byte("\n")), nil
+}
+
+// checkedConfig is a configuration that validateKind checked, as its kind's
+// struct, or the Failure of a send that it stops: a problem's message says
+// nothing of the configuration's values but the host.
+func checkedConfig[T any](checked *validated) (T, *Failure) {
+	var config T
+	if len(checked.errs) > 0 {
+		fields := make([]string, 0, len(checked.errs))
+		for field := range checked.errs {
+			fields = append(fields, field)
+		}
+		slices.Sort(fields)
+		reason := "The channel's settings are not valid: " + fields[0] + ": " + checked.errs[fields[0]].Error()
+		return config, &Failure{Reason: reason, Permanent: true}
+	}
+	config, ok := checked.config.(T)
+	if !ok {
+		return config, &Failure{Reason: "The channel's settings are not valid.", Permanent: true}
+	}
+	return config, nil
 }

@@ -3,14 +3,80 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 )
+
+// loopback is the network of tests whose receivers listen on 127.0.0.1.
+var loopback = Network{AllowLoopback: true}
+
+// received is one request a receiver got.
+type received struct {
+	Method string
+	URL    string
+	Header http.Header
+	Body   []byte
+}
+
+// receiver is an HTTP server that records every request and answers with
+// the status its handler gives, 200 unless set.
+type receiver struct {
+	*httptest.Server
+	mu       sync.Mutex
+	requests []received
+	answer   func(w http.ResponseWriter, r *http.Request)
+}
+
+func newReceiver(t *testing.T) *receiver {
+	t.Helper()
+	rec := &receiver{}
+	rec.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		rec.mu.Lock()
+		rec.requests = append(rec.requests, received{Method: r.Method, URL: r.URL.String(), Header: r.Header.Clone(), Body: body})
+		answer := rec.answer
+		rec.mu.Unlock()
+		if answer != nil {
+			answer(w, r)
+		}
+	}))
+	t.Cleanup(rec.Close)
+	return rec
+}
+
+// answering sets how the receiver answers.
+func (rec *receiver) answering(answer func(w http.ResponseWriter, r *http.Request)) {
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	rec.answer = answer
+}
+
+// got is what the receiver got so far.
+func (rec *receiver) got() []received {
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	return append([]received(nil), rec.requests...)
+}
+
+// only is the one request the receiver got.
+func (rec *receiver) only(t *testing.T) received {
+	t.Helper()
+	got := rec.got()
+	if len(got) != 1 {
+		t.Fatalf("the receiver got %d requests, not 1", len(got))
+	}
+	return got[0]
+}
 
 // configJSON is a configuration as the panel opens it.
 func configJSON(t *testing.T, config any) []byte {
@@ -33,6 +99,24 @@ func sampleAlert() *Alert {
 		Message: "/srv is 91 % full", Data: map[string]any{"mount": "/srv", "percent": 91.0, "threshold": 85.0},
 		FirstSeen: time.Date(2026, 12, 21, 8, 14, 5, 0, time.UTC), LastSeen: time.Date(2026, 12, 21, 10, 28, 0, 0, time.UTC),
 	}
+}
+
+// opened is the message that an alert opened.
+func opened(alert *Alert) Message {
+	return Message{Event: EventOpened, Delivery: "dlvr00000000001", SentAt: sentAt, Alert: alert, Link: "https://panel.example.org/alerts"}
+}
+
+// mustFail asserts a send failed, and gives its Failure.
+func mustFail(t *testing.T, err error) *Failure {
+	t.Helper()
+	if err == nil {
+		t.Fatal("the send went through")
+	}
+	var failure *Failure
+	if !errors.As(err, &failure) {
+		t.Fatalf("the failure is a %T: %v", err, err)
+	}
+	return failure
 }
 
 // fakeDNS is a DNS server that answers every A question with the address
@@ -87,4 +171,14 @@ func (server *fakeDNS) resolver() *net.Resolver {
 		var dialer net.Dialer
 		return dialer.DialContext(ctx, "udp", server.addr)
 	}}
+}
+
+// port is the port of a test server's URL.
+func port(t *testing.T, rawURL string) string {
+	t.Helper()
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(strings.TrimPrefix(rawURL, "http://"), "https://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return port
 }
