@@ -1,4 +1,4 @@
-import { AlertTriangle, Bell, Info, Lock, LockOpen, Plus, Server } from "lucide-react";
+import { AlertTriangle, Check, Info, Lock, LockOpen, Plus, Server } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -14,6 +14,7 @@ import { Link, useNavigate } from "react-router-dom";
 
 import { PageHead } from "../components/Layout";
 import { CommandStatusPill, HostStatusPill } from "../components/status";
+import { useToast } from "../components/toast";
 import {
   Banner,
   Button,
@@ -21,6 +22,7 @@ import {
   EmptyState,
   IconButton,
   Kpi,
+  StatusPill,
   Table,
   type Tone,
 } from "../components/ui";
@@ -31,6 +33,7 @@ import { formatMoment, type BackupJob, type BackupRun } from "../lib/backupJobs"
 import type { BackupTarget } from "../lib/backups";
 import type { DnsProvider } from "../lib/dns";
 import type { Certificate, Domain } from "../lib/edge";
+import { alertText } from "../lib/events";
 import {
   formatHour,
   formatNumber,
@@ -61,6 +64,7 @@ import {
   type OverviewSite,
   type SiteRow,
 } from "../lib/overview";
+import { notificationsApi } from "../lib/notifications";
 import { pb } from "../lib/pb";
 import type { SitePhp } from "../lib/php";
 import { useLiveList, useLiveRecords, useNow, type ListState } from "../lib/realtime";
@@ -162,16 +166,20 @@ function NoUsage() {
   );
 }
 
-/** A server's row, rendered again only when its server, its count or the
- * minute changes: a heartbeat of one server renders one row. The count is
- * null while the containers load, or when they could not be read. */
+/** A server's row, rendered again only when its server, its count, its
+ * load or the minute changes: a heartbeat of one server renders one row.
+ * The count is null while the containers load, or when they could not be
+ * read. */
 const HostRow = memo(function HostRow({
   host,
   containers,
+  load,
   now,
 }: {
   host: HostSummary;
   containers: number | null;
+  /** the title of the server's unresolved high CPU alert (#34), else null */
+  load: string | null;
   now: number;
 }) {
   const { t } = useTranslation();
@@ -189,7 +197,15 @@ const HostRow = memo(function HostRow({
         <div className="cell-sub mono ellipsis">{address ? `${address} · ${kind}` : kind}</div>
       </td>
       <td>
-        <HostStatusPill status={host.status} />
+        {/* a server that is up under a high CPU alert says so in its state,
+            in words, the alert's title on hover (#34) */}
+        {load && !offline ? (
+          <span title={load}>
+            <StatusPill tone="warn">{t("host.status.load")}</StatusPill>
+          </span>
+        ) : (
+          <HostStatusPill status={host.status} />
+        )}
       </td>
       {offline ? (
         <>
@@ -243,6 +259,7 @@ const HostRow = memo(function HostRow({
 function ServersCard({
   hosts,
   perHost,
+  loads,
   now,
   canConnect,
 }: {
@@ -250,6 +267,8 @@ function ServersCard({
   /** each server's containers; null while they load, or when they could
    * not be read, as the containers' tile then says */
   perHost: Map<string, number> | null;
+  /** the servers under a high CPU alert, by id, with its title */
+  loads: Map<string, string>;
   now: number;
   canConnect: boolean;
 }) {
@@ -306,6 +325,7 @@ function ServersCard({
                   key={host.id}
                   host={host}
                   containers={perHost ? (perHost.get(host.id) ?? 0) : null}
+                  load={loads.get(host.id) ?? null}
                   now={now}
                 />
               ))
@@ -332,14 +352,30 @@ function AttentionCard({
   alerts,
   items,
   waiting,
+  canAcknowledge,
 }: {
   alerts: ListState<Alert>;
   items: AttentionItem[];
   /** the records the items name are still loading */
   waiting: boolean;
+  /** an operator acknowledges an open alert here (#34) */
+  canAcknowledge: boolean;
 }) {
   const { t } = useTranslation();
+  const toast = useToast();
   const [all, setAll] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const acknowledge = async (item: AttentionItem) => {
+    setBusy(item.id);
+    try {
+      await notificationsApi.acknowledge(item.id);
+      toast.success(t("alerts.acknowledgedToast", { title: item.title }));
+    } catch (err) {
+      toast.error(err);
+    } finally {
+      setBusy(null);
+    }
+  };
   const section = sectionOf(alerts);
   const shown = all ? items : items.slice(0, attentionShown);
   // the Layout holds the newest 200 of all the panel counts
@@ -369,13 +405,39 @@ function AttentionCard({
               </>
             );
             return (
-              <li key={item.id} className="link-item">
+              <li key={item.id} className="link-item attention-item">
                 {item.link ? (
                   <Link className="list-link" to={item.link}>
                     {content}
                   </Link>
                 ) : (
                   <div className="list-link">{content}</div>
+                )}
+                {item.status === "acknowledged" && (
+                  <span
+                    className="attention-side"
+                    title={
+                      item.acknowledgedBy
+                        ? t("alerts.acknowledgedBy", { name: item.acknowledgedBy })
+                        : undefined
+                    }
+                  >
+                    <StatusPill tone="off" dot={false}>
+                      {t("alerts.acknowledged")}
+                    </StatusPill>
+                  </span>
+                )}
+                {item.status === "open" && canAcknowledge && (
+                  <span className="attention-side">
+                    <IconButton
+                      bare
+                      aria-label={t("alerts.acknowledgeName", { title: item.title })}
+                      disabled={busy === item.id}
+                      onClick={() => void acknowledge(item)}
+                    >
+                      <Check size={16} aria-hidden="true" />
+                    </IconButton>
+                  </span>
                 )}
               </li>
             );
@@ -778,6 +840,7 @@ export function OverviewPage() {
           runs: runs.items,
           reasons,
           canAudit: canOperate,
+          canAdmin,
         },
         now,
         t,
@@ -792,10 +855,23 @@ export function OverviewPage() {
       runs.items,
       reasons,
       canOperate,
+      canAdmin,
       now,
       t,
     ],
   );
+  // a server under a high CPU alert, from the Layout's list (#34): no read
+  // of its own
+  const loads = useMemo(() => {
+    const found = new Map<string, string>();
+    for (const alert of alerts.items) {
+      if (alert.rule === "host_cpu_high" && alert.status !== "resolved" && alert.host) {
+        const name = hostNames.get(alert.host);
+        found.set(alert.host, alertText(t, alert, name ? { name } : undefined));
+      }
+    }
+    return found;
+  }, [alerts.items, hostNames, t]);
   const commandLinks = useMemo(
     () =>
       new Map(
@@ -857,22 +933,10 @@ export function OverviewPage() {
   }, [loaded]);
   const state = !filled ? "loading" : failed ? "error" : "filled";
 
-  // the bell counts only what has loaded: never "none new" while the alerts
-  // load, or once their read failed
-  const openAlerts =
-    alerts.loading || alerts.error
-      ? 0
-      : alerts.items.filter((alert) => alert.status === "open").length;
-  const bellLabel = alerts.error
-    ? t("overview.bellFailed")
-    : alerts.loading
-      ? t("overview.bellLoading")
-      : openAlerts > 0
-        ? t("overview.bell", { count: openAlerts })
-        : t("overview.bellNone");
-  // the bell brings the focus to the first alert, by its link; to the card's
-  // heading when that alert has no link (audit_integrity for a viewer, which
-  // as critical comes first), or there is none, so that nothing is skipped
+  // the header's bell (#34) brings the focus to the first alert, by its
+  // link; to the card's heading when that alert has no link
+  // (audit_integrity for a viewer, which as critical comes first), or there
+  // is none, so that nothing is skipped
   const focusAttention = () => {
     const card = document.getElementById("attention");
     card?.scrollIntoView?.({ block: "start" });
@@ -890,16 +954,9 @@ export function OverviewPage() {
       <PageHead
         crumbs={`${formatToday(now)} · ${formatHour(new Date(now))}`}
         title={t("overview.title")}
+        onBell={focusAttention}
         actions={
           <>
-            <IconButton className="bell" aria-label={bellLabel} onClick={focusAttention}>
-              <Bell size={18} aria-hidden="true" />
-              {openAlerts > 0 && (
-                <span className="bell-badge" aria-hidden="true">
-                  {openAlerts > 99 ? "99+" : openAlerts}
-                </span>
-              )}
-            </IconButton>
             {canOperate && (
               <Link to="/sites/new" className="button">
                 {t("site.new")}
@@ -997,12 +1054,18 @@ export function OverviewPage() {
                 ? null
                 : counts.perHost
             }
+            loads={loads}
             now={now}
             canConnect={canAdmin}
           />
         </div>
         <div className="column-side">
-          <AttentionCard alerts={alerts} items={items} waiting={subjects.loading} />
+          <AttentionCard
+            alerts={alerts}
+            items={items}
+            waiting={subjects.loading}
+            canAcknowledge={canOperate}
+          />
           <QueueCard commands={commands} links={commandLinks} now={now} canAudit={canOperate} />
         </div>
       </div>

@@ -320,21 +320,60 @@ describe("the open alerts the Layout shares with its pages (#33)", () => {
     });
   });
 
-  it("counts every open alert the panel counts, more than it sends", () => {
+  /** the Alerts item of the System navigation (#34) */
+  const alertsItem = () => screen.getByRole("link", { name: /^Alerts/ });
+
+  it("counts every open alert the panel counts, more than it sends, in the Alerts item (#34)", () => {
     live.lists = { alerts: open() };
     live.totals = { alerts: 250 };
     renderPage();
-    expect(screen.getByRole("link", { name: "250 open alerts" })).toHaveAttribute("href", "/");
+    const item = alertsItem();
+    expect(item).toHaveAttribute("href", "/alerts");
+    expect(item.querySelector(".nav-count")).toHaveTextContent(/^250$/);
+    // a critical one among them marks it err, and says how many of those it holds
+    expect(item.querySelector(".nav-dot")).toHaveClass("err");
+    expect(within(item).getByText("1 critical")).toHaveClass("visually-hidden");
     expect(screen.getByRole("list", { name: "shared alerts" })).toHaveAttribute(
       "data-total",
       "250",
     );
+    // the link at the foot of the sidebar is gone with #34: the item says it,
+    // and only the brand and the Overview lead home
+    expect(screen.queryByRole("link", { name: /^\d+ open alerts?$/ })).toBeNull();
+    expect(
+      screen
+        .getAllByRole("link")
+        .filter((link) => link.getAttribute("href") === "/")
+        .map((link) => link.textContent),
+    ).toEqual(["PocketCloud", "Overview"]);
+  });
+
+  it("marks the Alerts item warn without a critical alert, as a viewer sees it too", () => {
+    live.lists = {
+      alerts: [
+        alert({ id: "a1", rule: "host_disk_full", target: "h1:/", severity: "warning" }),
+        alert({
+          id: "a2",
+          rule: "agent_offline",
+          target: "h2",
+          severity: "critical",
+          status: "resolved",
+        }),
+      ],
+    };
+    renderPage();
+    const item = alertsItem();
+    expect(item.querySelector(".nav-count")).toHaveTextContent(/^1$/);
+    expect(item.querySelector(".nav-dot")).toHaveClass("warn");
+    expect(within(item).queryByText(/critical/)).toBeNull();
   });
 
   it("says nothing of open alerts when there are none", () => {
     live.lists = { alerts: [alert({ status: "resolved" })] };
     renderPage();
     expect(screen.queryByRole("link", { name: /open alert/ })).toBeNull();
+    expect(alertsItem().querySelector(".nav-count")).toHaveTextContent(/^0$/);
+    expect(alertsItem().querySelector(".nav-dot")).toBeNull();
     expect(
       screen.getByRole("link", { name: /^Domains & TLS/ }).querySelector(".nav-dot"),
     ).toBeNull();
@@ -351,7 +390,7 @@ describe("the open alerts the Layout shares with its pages (#33)", () => {
     const backups = screen.getByRole("link", { name: /^Backups/ });
     expect(backups.querySelector(".nav-dot")).toHaveClass("warn");
     expect(within(backups).getByText("1 open alert")).toHaveClass("visually-hidden");
-    expect(screen.getByRole("link", { name: "3 open alerts" })).toBeInTheDocument();
+    expect(alertsItem().querySelector(".nav-count")).toHaveTextContent(/^3$/);
   });
 
   it("marks Domains & TLS and Backups by reads of their own, past the newest 200 of all", () => {
@@ -387,7 +426,7 @@ describe("the open alerts the Layout shares with its pages (#33)", () => {
     const shared = screen.getByRole("list", { name: "shared alerts" });
     expect(within(shared).getAllByRole("listitem")).toHaveLength(200);
     expect(within(shared).queryByText("certificate_expiring")).toBeNull();
-    expect(screen.getByRole("link", { name: "222 open alerts" })).toBeInTheDocument();
+    expect(alertsItem().querySelector(".nav-count")).toHaveTextContent(/^222$/);
 
     const domains = screen.getByRole("link", { name: /^Domains & TLS/ });
     expect(domains.querySelector(".nav-dot")).toHaveClass("warn");

@@ -212,7 +212,7 @@ describe("the Overview of the design", () => {
     expect(backups).toHaveTextContent("11 / 12 v pořádku");
     expect(within(backups).getByText("nas/photos selhala ve 03:00")).toHaveClass("err-text");
 
-    expect(screen.getByRole("button", { name: "Upozornění, 4 nová" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upozornění, 5 nových" })).toBeInTheDocument();
     await waitFor(() =>
       expect(
         screen.getByText("Poslední heartbeat 12:10 · spojení bylo uzavřeno"),
@@ -322,22 +322,26 @@ describe("the Overview of the design", () => {
     signInAs("viewer");
     page();
     const attention = card("Vyžaduje pozornost");
-    expect(within(attention).getByText("4 otevřené")).toBeInTheDocument();
+    expect(within(attention).getByText("5 otevřených")).toBeInTheDocument();
     const items = within(attention).getAllByRole("listitem");
     expect(items.map((item) => item.querySelector(".list-title")?.textContent)).toEqual([
       "rpi-garaz: agent bez spojení",
       "Záloha nas/photos selhala",
+      "vps-wedos: CPU nad 90 % už 10 min",
       "Certifikát shop.example.org vyprší za 12 dní",
       "DNS poskytovatel WEDOS hlásí chybu",
     ]);
     expect(items[0].querySelector(".notice-mark.err")).not.toBeNull();
     expect(items[2].querySelector(".notice-mark.warn")).not.toBeNull();
+    expect(items[3].querySelector(".notice-mark.warn")).not.toBeNull();
     expect(within(items[1]).getByText("repository is already locked")).toBeInTheDocument();
+    // the container that takes the most of the server's CPU (#34)
+    expect(within(items[2]).getByText("Nejvíc bere kontejner n8n-worker")).toBeInTheDocument();
     expect(
-      within(items[2]).getByText("Auto-obnova selhala 2× – DNS-01 timeout (WEDOS API)"),
+      within(items[3]).getByText("Auto-obnova selhala 2× – DNS-01 timeout (WEDOS API)"),
     ).toBeInTheDocument();
     expect(
-      within(items[3]).getByText("WAPI answered 2051: access not allowed from this IP"),
+      within(items[4]).getByText("WAPI answered 2051: access not allowed from this IP"),
     ).toBeInTheDocument();
     await waitFor(() =>
       expect(within(items[0]).getByText(/spojení bylo uzavřeno/)).toBeInTheDocument(),
@@ -486,8 +490,8 @@ describe("the Overview's links", () => {
   it("bring the bell to what needs attention", () => {
     signInAs("viewer");
     page();
-    const bell = screen.getByRole("button", { name: "Upozornění, 4 nová" });
-    expect(bell.querySelector(".bell-badge")).toHaveTextContent("4");
+    const bell = screen.getByRole("button", { name: "Upozornění, 5 nových" });
+    expect(bell.querySelector(".bell-badge")).toHaveTextContent("5");
     expect(bell.querySelector(".bell-badge")).toHaveAttribute("aria-hidden", "true");
     fireEvent.click(bell);
     expect(document.activeElement).toBe(within(card("Vyžaduje pozornost")).getAllByRole("link")[0]);
@@ -610,7 +614,7 @@ describe("the Overview's open alerts, which are the Layout's (#33)", () => {
     expect(live.asked.filter((item) => item.collection === "alerts")).toEqual([]);
     const attention = card("Vyžaduje pozornost");
     expect(within(attention).getAllByRole("listitem")).toHaveLength(f.alerts.length);
-    expect(screen.getByRole("button", { name: "Upozornění, 4 nová" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upozornění, 5 nových" })).toBeInTheDocument();
   });
 
   it("counts every open alert the panel counts, more than the Layout holds, and says so", () => {
@@ -621,7 +625,7 @@ describe("the Overview's open alerts, which are the Layout's (#33)", () => {
     expect(within(attention).getByText("250 otevřených")).toBeInTheDocument();
     expect(within(attention).getAllByRole("listitem")).toHaveLength(f.alerts.length);
     expect(
-      within(attention).getByText("Vypsána jsou jen nejnovější 4 z 250 otevřených upozornění"),
+      within(attention).getByText("Vypsáno je jen nejnovějších 5 z 250 otevřených upozornění"),
     ).toBeInTheDocument();
     view.unmount();
 
@@ -656,7 +660,7 @@ describe("the Overview's open alerts, which are the Layout's (#33)", () => {
     expect(card("Vyžaduje pozornost")).toBe(attention);
     expect(within(attention).queryByText("rpi-garaz: agent bez spojení")).toBeNull();
     expect(within(attention).getAllByRole("listitem")).toHaveLength(f.alerts.length);
-    expect(screen.getByRole("button", { name: "Upozornění, 4 nová" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upozornění, 5 nových" })).toBeInTheDocument();
   });
 });
 
@@ -704,6 +708,11 @@ describe("the Overview's lists of alerts", () => {
       "certificate_expiring",
       "dns_provider_failed",
       "backup_restore",
+      // #34's, with the facts the panel raises them with
+      "host_cpu_high",
+      "host_disk_full",
+      "container_restart_loop",
+      "notification_failed",
     ];
     live.lists.alerts = rules.map((rule, index) => ({
       ...f.alerts[0],
@@ -712,6 +721,15 @@ describe("the Overview's lists of alerts", () => {
       target: "x",
       host: "h3",
       message: `stored English of ${rule}`,
+      data: {
+        percent: 91,
+        threshold: 90,
+        minutes: 10,
+        top_container: "web",
+        mount: "/srv",
+        container: "web",
+        restarts: 4,
+      },
     }));
     signInAs("operator");
     page();
@@ -721,6 +739,128 @@ describe("the Overview's lists of alerts", () => {
     );
     expect(within(attention).getAllByRole("listitem")).toHaveLength(rules.length);
     expect(within(attention).queryByText(/stored English/)).toBeNull();
+    expect(within(attention).queryByText(/\{\{/)).toBeNull();
+    expect(within(attention).getByText("nas: CPU nad 90 % už 10 min")).toBeInTheDocument();
+    expect(within(attention).getByText("nas: disk /srv je plný na 91 %")).toBeInTheDocument();
+    expect(
+      within(attention).getByText("nas: kontejner web se pořád restartuje"),
+    ).toBeInTheDocument();
+    expect(
+      within(attention).getByText("Upozornění přes jeden z kanálů se nedaří poslat"),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("the Overview's alerts of #34", () => {
+  function row(name: string) {
+    return within(card("Servery")).getByRole("link", { name }).closest("tr")!;
+  }
+
+  it("shows the load of a server under a high CPU alert in its state, from the Layout's list", () => {
+    signInAs("viewer");
+    page();
+    const wedos = row("vps-wedos");
+    const load = within(wedos).getByText("Zátěž");
+    expect(load.closest(".pill")).toHaveClass("pill", "warn");
+    // the alert's title on hover, and the meter beside it as it was
+    expect(load.closest("[title]")).toHaveAttribute("title", "vps-wedos: CPU nad 90 % už 10 min");
+    expect(within(wedos).queryByText("Online")).toBeNull();
+    expect(within(wedos).getByRole("progressbar", { name: "CPU serveru vps-wedos" })).toHaveClass(
+      "err",
+    );
+    // a server without one says its status
+    expect(within(row("nas")).getByText("Online")).toBeInTheDocument();
+    expect(within(row("nas")).queryByText("Zátěž")).toBeNull();
+    // the page reads no alerts of its own for it
+    expect(live.asked.filter((item) => item.collection === "alerts")).toEqual([]);
+  });
+
+  it("says an offline server is offline, whatever its CPU alert, and acknowledged load still shows", () => {
+    live.lists.alerts = [
+      ...f.alerts,
+      { ...f.alerts[2], id: "a8", target: "h7", host: "h7" },
+      { ...f.alerts[2], id: "a9", target: "h1", host: "h1", status: "acknowledged" },
+    ];
+    signInAs("viewer");
+    page();
+    expect(within(row("rpi-garaz")).getByText("Offline")).toBeInTheDocument();
+    expect(within(row("rpi-garaz")).queryByText("Zátěž")).toBeNull();
+    expect(within(row("vps-hetzner")).getByText("Zátěž")).toBeInTheDocument();
+
+    // resolved, the pill goes with it
+    live.lists.alerts = f.alerts.filter((alert) => alert.rule !== "host_cpu_high");
+    document.body.innerHTML = "";
+    page();
+    expect(within(row("vps-wedos")).getByText("Online")).toBeInTheDocument();
+  });
+
+  it("says in English what the load is", async () => {
+    await i18n.changeLanguage("en");
+    signInAs("viewer");
+    page();
+    const wedos = within(card("Servers")).getByRole("link", { name: "vps-wedos" }).closest("tr")!;
+    expect(within(wedos).getByText("Load")).toBeInTheDocument();
+    expect(
+      within(card("Needs attention")).getByText("n8n-worker takes the most"),
+    ).toBeInTheDocument();
+  });
+
+  it("lets an operator acknowledge an open alert in Needs attention, and no viewer", async () => {
+    const send = vi.spyOn(pb, "send").mockResolvedValue({});
+    signInAs("viewer");
+    const viewer = page();
+    expect(
+      within(card("Vyžaduje pozornost")).queryByRole("button", { name: /^Potvrď/ }),
+    ).toBeNull();
+    viewer.unmount();
+
+    signInAs("operator");
+    page();
+    const attention = card("Vyžaduje pozornost");
+    expect(within(attention).getAllByRole("button", { name: /^Potvrď:/ })).toHaveLength(5);
+    fireEvent.click(
+      within(attention).getByRole("button", { name: "Potvrď: vps-wedos: CPU nad 90 % už 10 min" }),
+    );
+    await waitFor(() =>
+      expect(send).toHaveBeenCalledWith("/api/pc/alerts/a5/acknowledge", { method: "POST" }),
+    );
+    expect(
+      await screen.findByText("Potvrzeno: vps-wedos: CPU nad 90 % už 10 min"),
+    ).toBeInTheDocument();
+    // the bell still moves the focus to the first alert's link, not a button
+    fireEvent.click(screen.getByRole("button", { name: "Upozornění, 5 nových" }));
+    expect(document.activeElement).toBe(within(attention).getAllByRole("link")[0]);
+  });
+
+  it("says an alert was acknowledged, and by whom, without a button to do it again", () => {
+    live.lists.alerts = f.alerts.map((alert) =>
+      alert.id === "a5"
+        ? { ...alert, status: "acknowledged", acknowledged_label: "jana@example.org" }
+        : alert,
+    );
+    signInAs("operator");
+    page();
+    const attention = card("Vyžaduje pozornost");
+    const item = within(attention).getByText("vps-wedos: CPU nad 90 % už 10 min").closest("li")!;
+    expect(within(item).getByText("Potvrzeno").closest("[title]")).toHaveAttribute(
+      "title",
+      "Potvrzeno: jana@example.org",
+    );
+    expect(within(item).queryByRole("button")).toBeNull();
+    // the bell counts the open ones only
+    expect(screen.getByRole("button", { name: "Upozornění, 4 nová" })).toBeInTheDocument();
+  });
+
+  it("says an acknowledgement the panel refused", async () => {
+    vi.spyOn(pb, "send").mockRejectedValue(new Error("This alert is already resolved."));
+    signInAs("operator");
+    page();
+    fireEvent.click(
+      within(card("Vyžaduje pozornost")).getByRole("button", {
+        name: "Potvrď: vps-wedos: CPU nad 90 % už 10 min",
+      }),
+    );
+    expect(await screen.findByText("This alert is already resolved.")).toBeInTheDocument();
   });
 });
 
@@ -955,7 +1095,7 @@ describe("the Overview's states", () => {
     // a target not loaded would have named nas a repository
     live.lists.alerts = [
       ...f.alerts,
-      { ...f.alerts[1], id: "a5", rule: "backup_check_failed", target: "t3", host: "h3" },
+      { ...f.alerts[1], id: "a6", rule: "backup_check_failed", target: "t3", host: "h3" },
     ];
     live.state = { backup_targets: { loading: true } };
     const targets = page();
@@ -1107,7 +1247,7 @@ describe("the Overview in English", () => {
     expect(tile(/^Containers/)).toHaveTextContent("11 stacks");
     expect(tile(/^Sites and certificates/)).toHaveTextContent("5 sites online");
     expect(tile(/^Backups in 24 h/)).toHaveTextContent("11 / 12 OK");
-    expect(screen.getByRole("button", { name: "Alerts, 4 new" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Alerts, 5 new" })).toBeInTheDocument();
   });
 });
 

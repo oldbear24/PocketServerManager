@@ -33,10 +33,6 @@
     "gatewayRunning": "gRPC brána běží",
     "gatewayStopped": "gRPC brána neběží",
     "agentsConnected": "{{connected}} ze {{total}} agentů připojeno",
-    "openAlerts_one": "{{count}} otevřené upozornění",
-    "openAlerts_few": "{{count}} otevřená upozornění",
-    "openAlerts_many": "{{count}} otevřených upozornění",
-    "openAlerts_other": "{{count}} otevřených upozornění",
     "domainsAlert_one": "{{count}} otevřené upozornění",
     "domainsAlert_other": "{{count}} otevřených upozornění",
     "domainsAlert_few": "{{count}} otevřená upozornění",
@@ -44,7 +40,12 @@
     "backupsAlert_one": "{{count}} otevřené upozornění",
     "backupsAlert_few": "{{count}} otevřená upozornění",
     "backupsAlert_many": "{{count}} otevřených upozornění",
-    "backupsAlert_other": "{{count}} otevřených upozornění"
+    "backupsAlert_other": "{{count}} otevřených upozornění",
+    "alerts": "Upozornění",
+    "alertsCritical_one": "{{count}} kritické",
+    "alertsCritical_few": "{{count}} kritická",
+    "alertsCritical_many": "{{count}} kritického",
+    "alertsCritical_other": "{{count}} kritických"
   },
   "auth": {
     "signIn": "Přihlásit se",
@@ -73,7 +74,8 @@
       "online": "Online",
       "degraded": "Omezený",
       "offline": "Offline",
-      "unknown": "Neznámý"
+      "unknown": "Neznámý",
+      "load": "Zátěž"
     },
     "role": {
       "docker": "Docker host",
@@ -149,13 +151,6 @@
     "history": "Historie",
     "noCommands": "Zatím žádné příkazy",
     "summary": "Souhrn",
-    "bell_one": "Upozornění, {{count}} nové",
-    "bell_few": "Upozornění, {{count}} nová",
-    "bell_many": "Upozornění, {{count}} nového",
-    "bell_other": "Upozornění, {{count}} nových",
-    "bellNone": "Upozornění, žádná nová",
-    "bellLoading": "Upozornění, načítám…",
-    "bellFailed": "Upozornění se nepodařilo načíst",
     "agentsOfflineFor": "{{name}} bez spojení {{duration}}",
     "agentsOfflineMore_one": "{{name}} a {{count}} další bez spojení",
     "agentsOfflineMore_few": "{{name}} a {{count}} další bez spojení",
@@ -250,7 +245,13 @@
     "issuingFailed": "Vydání selhalo {{times}}× – {{error}}",
     "usageHigh": "{{value}} %, vysoké vytížení",
     "loadFailed": "Nepodařilo se načíst: {{error}}",
-    "retry": "Zkusit znovu"
+    "retry": "Zkusit znovu",
+    "cpuTop": "Nejvíc bere kontejner {{container}}",
+    "diskUsed": "Zaplněno {{percent}} %, limit je {{threshold}} %",
+    "restarts_one": "{{count}} restart za {{minutes}} min",
+    "restarts_few": "{{count}} restarty za {{minutes}} min",
+    "restarts_many": "{{count}} restartu za {{minutes}} min",
+    "restarts_other": "{{count}} restartů za {{minutes}} min"
   },
   "server": {
     "notFound": "Tento server neexistuje.",
@@ -511,7 +512,8 @@
       "scheduled_tasks": "plánovanou úlohu",
       "api_tokens": "API token",
       "alert_rules": "pravidlo upozornění",
-      "site_php": "nastavení PHP"
+      "site_php": "nastavení PHP",
+      "notification_channels": "kanál upozornění"
     },
     "actionName": {
       "create": "Vytvořeno",
@@ -872,12 +874,20 @@
     "certificate_failed": "Certifikát {{name}} se nepodařilo získat",
     "dns_provider_failed": "DNS poskytovatel {{name}} hlásí chybu",
     "backup_restore": "{{name}}: obnova ze zálohy potřebuje pozornost",
+    "host_cpu_high": "{{name}}: CPU nad {{threshold}} % už {{minutes}} min",
+    "host_disk_full": "{{name}}: disk {{mount}} je plný na {{percent}} %",
+    "container_restart_loop": "{{name}}: kontejner {{container}} se pořád restartuje",
+    "notification_failed": "Upozornění přes {{name}} se nedaří poslat",
     "unnamed": {
       "backup_check_failed": "Repozitář záloh obsahuje chyby",
       "backup_check_unverified": "Repozitář záloh není ověřený",
       "certificate_expiring": "Certifikát brzy vyprší",
       "certificate_failed": "Certifikát se nepodařilo získat",
-      "dns_provider_failed": "DNS poskytovatel hlásí chybu"
+      "dns_provider_failed": "DNS poskytovatel hlásí chybu",
+      "host_cpu_high": "CPU jednoho ze serverů je nad {{threshold}} % už {{minutes}} min",
+      "host_disk_full": "Disk {{mount}} jednoho ze serverů je plný na {{percent}} %",
+      "container_restart_loop": "Kontejner {{container}} se pořád restartuje",
+      "notification_failed": "Upozornění přes jeden z kanálů se nedaří poslat"
     }
   },
   "chart": {
@@ -3118,6 +3128,278 @@
       "banner_many": "{{count}} testu obnovy selhalo: ty zálohy nešlo obnovit",
       "banner_other": "{{count}} testů obnovy selhalo: ty zálohy nešlo obnovit",
       "bannerAction": "Ukázat testy obnovy"
+    }
+  },
+  "alerts": {
+    "title": "Upozornění",
+    "description": "Co teď potřebuje pozornost, co se vyřešilo, pravidla a kam chodí zprávy",
+    "bell_one": "Upozornění, {{count}} nové",
+    "bell_few": "Upozornění, {{count}} nová",
+    "bell_many": "Upozornění, {{count}} nového",
+    "bell_other": "Upozornění, {{count}} nových",
+    "bellNone": "Upozornění, žádná nová",
+    "bellLoading": "Upozornění, načítám…",
+    "bellFailed": "Upozornění se nepodařilo načíst",
+    "popover": "Nevyřešená upozornění",
+    "noOpen": "Nic nevyžaduje pozornost",
+    "all": "Všechna upozornění",
+    "tab": {
+      "open": "Otevřená",
+      "history": "Historie",
+      "rules": "Pravidla",
+      "channels": "Kanály"
+    },
+    "col": {
+      "severity": "Závažnost",
+      "alert": "Upozornění",
+      "server": "Server",
+      "since": "Od",
+      "state": "Stav",
+      "opened": "Otevřeno",
+      "resolved": "Vyřešeno",
+      "lasted": "Trvalo",
+      "rule": "Pravidlo",
+      "delay": "Pošle se po",
+      "channels": "Kanály",
+      "enabled": "Posílá",
+      "when": "Kdy"
+    },
+    "severity": {
+      "critical": "Kritické",
+      "warning": "Varování",
+      "info": "Informace"
+    },
+    "status": {
+      "open": "Otevřené",
+      "acknowledged": "Potvrzené",
+      "resolved": "Vyřešené"
+    },
+    "acknowledge": "Potvrď",
+    "acknowledgeName": "Potvrď: {{title}}",
+    "acknowledged": "Potvrzeno",
+    "acknowledgedBy": "Potvrzeno: {{name}}",
+    "acknowledgedToast": "Potvrzeno: {{title}}",
+    "resolve": "Vyřeš",
+    "resolveName": "Vyřeš: {{title}}",
+    "resolveTitle": "Vyřešit upozornění ručně?",
+    "resolveText": "Hned se uzavře. Když problém trvá dál, panel otevře nové.",
+    "resolvedToast": "Vyřešeno: {{title}}",
+    "noHistory": "Zatím se nic nevyřešilo",
+    "showMore": "Zobrazit další",
+    "resolvedCount_one": "{{count}} vyřešené",
+    "resolvedCount_few": "{{count}} vyřešená",
+    "resolvedCount_many": "{{count}} vyřešeného",
+    "resolvedCount_other": "{{count}} vyřešených",
+    "rulesNote": "co upozornění vyvolá a kdy se pošle",
+    "noRules": "Zatím žádná pravidla",
+    "rule": {
+      "agent_offline": {
+        "name": "Agent bez spojení",
+        "threshold": "Bez heartbeatu 30 sekund"
+      },
+      "host_cpu_high": {
+        "name": "Vysoká zátěž CPU",
+        "threshold": "CPU nad {{percent}} % aspoň {{minutes}}"
+      },
+      "host_disk_full": {
+        "name": "Plný disk",
+        "threshold": "Disk nad {{percent}} %, kriticky od {{critical}} %"
+      },
+      "container_restart_loop": {
+        "name": "Kontejner se restartuje dokola",
+        "threshold": "{{restarts}} za {{minutes}}"
+      },
+      "certificate_expiring": {
+        "name": "Certifikát brzy vyprší",
+        "threshold": "Vyprší do {{days}}, kriticky do {{critical}}",
+        "thresholdNoCritical": "Vyprší do {{days}}"
+      },
+      "certificate_failed": {
+        "name": "Obnova certifikátu selhala",
+        "threshold": "Každý nepovedený pokus certifikát vydat nebo obnovit"
+      },
+      "backup_failed": {
+        "name": "Záloha selhala nebo se přeskočila",
+        "threshold": "Běh selhal nebo se přeskočil, nebo se neodstraňují staré snapshoty"
+      },
+      "dns_provider_failed": {
+        "name": "Chyba DNS poskytovatele",
+        "threshold": "Poskytovatel nebo spravovaná zóna hlásí chybu"
+      },
+      "other": {
+        "name": "Všechno ostatní",
+        "threshold": "Integrita auditu, záloha panelu, testy obnovy, odesílání upozornění a zbytek"
+      }
+    },
+    "unit": {
+      "minutes_one": "{{count}} minutu",
+      "minutes_few": "{{count}} minuty",
+      "minutes_many": "{{count}} minuty",
+      "minutes_other": "{{count}} minut",
+      "days_one": "{{count}} dne",
+      "days_few": "{{count}} dní",
+      "days_many": "{{count}} dne",
+      "days_other": "{{count}} dní",
+      "restarts_one": "{{count}} restart",
+      "restarts_few": "{{count}} restarty",
+      "restarts_many": "{{count}} restartu",
+      "restarts_other": "{{count}} restartů"
+    },
+    "delayNone": "hned",
+    "on": "Zapnuto",
+    "off": "Vypnuto",
+    "ruleEnabled": "{{name}} posílá upozornění",
+    "ruleOn": "{{name}} zase posílá upozornění",
+    "ruleOff": "{{name}} už upozornění neposílá",
+    "ruleSaved": "{{name}}: uloženo",
+    "editRule": "Uprav pravidlo {{name}}",
+    "noChannel": "Žádný kanál",
+    "channelCount_one": "{{count}} kanál",
+    "channelCount_few": "{{count}} kanály",
+    "channelCount_many": "{{count}} kanálu",
+    "channelCount_other": "{{count}} kanálů",
+    "range": "Celé číslo od {{min}} do {{max}}",
+    "param": {
+      "host_cpu_high": {
+        "percent": "CPU nad (%)",
+        "minutes": "Po dobu (minuty)"
+      },
+      "host_disk_full": {
+        "percent": "Varování od (%)",
+        "critical_percent": "Kritické od (%)"
+      },
+      "container_restart_loop": {
+        "restarts": "Počet restartů",
+        "minutes": "Během (minuty)"
+      },
+      "certificate_expiring": {
+        "days": "Varuj, když zbývá dní",
+        "critical_days": "Kritické, když zbývá dní (0: nikdy)"
+      }
+    },
+    "notifyAfter": "Pošli po (minuty)",
+    "notifyAfterNote": "Jak dlouho musí upozornění trvat, než ho pošleme; 0 ho pošle hned. Co se mezitím vyřeší, už nepošleme.",
+    "chooseChannels": "Vyber kanály, kam ti to pošleme",
+    "noChannels": "Zatím tu není žádný kanál.",
+    "addChannel": "Přidej kanál",
+    "channelOff": "Vypnutý",
+    "channelsNote": "kam chodí upozornění",
+    "noChannelsTitle": "Zatím žádný kanál",
+    "noChannelsText": "Přidej e-mail, ntfy, Gotify nebo webhook a upozornění tě zastihnou kdekoli.",
+    "kind": {
+      "email": {
+        "name": "E-mail",
+        "note": "Přes odchozí poštu panelu"
+      },
+      "ntfy": {
+        "name": "ntfy",
+        "note": "Notifikace do mobilu přes server ntfy"
+      },
+      "gotify": {
+        "name": "Gotify",
+        "note": "Tvůj vlastní server Gotify"
+      },
+      "webhook": {
+        "name": "Webhook",
+        "note": "Podepsaný JSON POST na tvoji URL"
+      }
+    },
+    "channelStatus": {
+      "unknown": "Zatím nevyzkoušený",
+      "ok": "Funguje",
+      "error": "Selhává"
+    },
+    "minSeverity": {
+      "info": "Všechno, i informace",
+      "warning": "Varování a kritická",
+      "critical": "Jen kritická"
+    },
+    "quietFact": "Ticho {{from}}–{{to}} ({{zone}})",
+    "noResolved": "Bez zpráv o vyřešení",
+    "privateFact": "Smí na soukromé adresy",
+    "lastSent": "Naposledy odesláno {{when}}",
+    "neverSent": "Zatím nic neodešlo",
+    "test": "Pošli zkušební zprávu",
+    "testName": "Pošli zkušební zprávu přes {{name}}",
+    "testOk": "{{name}}: zkušební zpráva odešla",
+    "testFailed": "{{name}}: zkouška selhala – {{error}}",
+    "editChannel": "Uprav {{name}}",
+    "removeChannel": "Odeber {{name}}",
+    "removeTitle": "Odebrat kanál {{name}}?",
+    "removeText": "Pravidla do něj přestanou posílat a zmizí i záznam o tom, co jím odešlo.",
+    "channelRemoved": "Kanál {{name}} je odebraný",
+    "channelAdded": "Kanál {{name}} je přidaný",
+    "channelSaved": "Kanál {{name}} je uložený",
+    "deliveries": "Poslední doručení",
+    "deliveriesOf": "Doručení přes {{name}}",
+    "noDeliveries": "Tímhle kanálem zatím nic neodešlo.",
+    "event": {
+      "opened": "Otevřeno",
+      "escalated": "Zhoršilo se na kritické",
+      "resolved": "Vyřešeno"
+    },
+    "delivery": {
+      "pending": "Čeká",
+      "sending": "Odesílá se",
+      "sent": "Odesláno",
+      "failed": "Selhalo",
+      "skipped": "Přeskočeno",
+      "uncertain": "Nejisté"
+    },
+    "reason": {
+      "acknowledged": "potvrzeno dřív, než se odeslalo",
+      "resolved_before_sent": "vyřešeno dřív, než se odeslalo",
+      "rule_disabled": "pravidlo neposílá upozornění",
+      "channel_disabled": "kanál je vypnutý",
+      "panel_stopped": "panel se během odesílání zastavil: zpráva možná dorazila"
+    },
+    "relayMissing": "Odchozí pošta ještě není nastavená:",
+    "relayOk": "Posílá se přes {{host}} jako {{from}}",
+    "secretTitle": "Tajný klíč kanálu {{name}}",
+    "secretNote": "Zkopíruj si ho hned, panel ho ukáže jen teď. Tvůj příjemce s ním ověří X-PocketCloud-Signature.",
+    "done": "Hotovo",
+    "rotate": "Nový klíč",
+    "rotateTitle": "Vytvořit nový klíč pro {{name}}?",
+    "rotateText": "Starý hned přestane platit, tak nový dej svému příjemci.",
+    "field": {
+      "required": "Tohle vyplň.",
+      "tooLong": "Nejvýš {{max}} znaků.",
+      "tooMany": "Nejvýš {{max}} adres.",
+      "address": "Každý příjemce musí být e-mailová adresa.",
+      "url": "Zadej celou adresu, třeba https://ntfy.example.org.",
+      "http": "Čisté http jen ve tvé síti: použij https, nebo níž povol soukromé adresy.",
+      "topicShape": "Jen písmena, číslice, - a _, nejvýš 64.",
+      "tokenOrUser": "Buď token, nebo uživatel a heslo, ne obojí.",
+      "token": "Token nemá mezery.",
+      "quietBoth": "Tiché hodiny potřebují začátek i konec.",
+      "kept": "Uloženo; nech prázdné a zůstane",
+      "kind": "Druh kanálu",
+      "to": "Příjemci",
+      "toNote": "Až {{max}} adres oddělených čárkou.",
+      "url_ntfy": "Server ntfy",
+      "url_gotify": "Server Gotify",
+      "url_webhook": "URL",
+      "urlExample_ntfy": "https://ntfy.sh",
+      "urlExample_gotify": "https://gotify.example.org",
+      "urlExample_webhook": "https://example.org/hooks/pocketcloud",
+      "topic": "Téma",
+      "ntfyToken": "Přístupový token (nepovinný)",
+      "username": "Uživatel (nepovinný)",
+      "password": "Heslo",
+      "ntfyAuthNote": "Pro chráněné téma: buď token, nebo uživatel a heslo.",
+      "gotifyToken": "Token aplikace",
+      "webhookNote": "Tajný klíč, kterým se zprávy podepisují, vytvoří panel a po uložení ti ho ukáže.",
+      "minSeverity": "Posílej",
+      "quiet": "Tiché hodiny",
+      "quietFrom": "Od",
+      "quietTo": "Do",
+      "quietZone": "Časové pásmo",
+      "quietNote": "Kritická upozornění pošleme i během tichých hodin.",
+      "sendResolved": "Dej vědět i o vyřešení",
+      "enabled": "Posílej tímhle kanálem",
+      "allowPrivate": "Povol soukromé adresy",
+      "allowPrivateNote": "Jen pro služby ve tvé vlastní síti, třeba Gotify na 192.168.1.10.",
+      "allRules": "Použij pro všechna pravidla"
     }
   }
 }

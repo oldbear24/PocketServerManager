@@ -1,6 +1,6 @@
 import {
-  Activity,
   Archive,
+  Bell,
   Boxes,
   Database,
   Gauge,
@@ -19,7 +19,12 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, NavLink, Outlet } from "react-router-dom";
 
-import { AlertsProvider, openAlertsQuery, sectionAlertsQuery } from "../lib/alerts";
+import {
+  AlertsProvider,
+  openAlertsQuery,
+  sectionAlertsQuery,
+  useOptionalOpenAlerts,
+} from "../lib/alerts";
 import { api } from "../lib/api";
 import { backupAlertRules, domainAlertRules } from "../lib/events";
 import { hasRole, useAuth } from "../lib/auth";
@@ -29,6 +34,7 @@ import type { Role } from "../lib/pb";
 import { useLiveList } from "../lib/realtime";
 import type { Site } from "../lib/sites";
 import type { Alert, Container, PanelInfo } from "../lib/types";
+import { HeaderBell } from "./HeaderBell";
 import { IconButton } from "./ui";
 
 type NavItem = {
@@ -188,8 +194,21 @@ export function Layout() {
     },
   ];
 
+  // the alerts of every kind, from the one list the pages share (#34): the
+  // count is the panel's, of all that are not resolved
+  const alertsDot = alertDot(alerts.items, alerts.total);
+  const critical = alerts.items.filter((alert) => alert.severity === "critical").length;
+
   const system: NavItem[] = (
     [
+      {
+        to: "/alerts",
+        label: t("nav.alerts"),
+        icon: Bell,
+        count: alerts.total,
+        dot: alertsDot,
+        dotLabel: alertsDot === "err" ? t("nav.alertsCritical", { count: critical }) : undefined,
+      },
       { to: "/agents", label: t("nav.agents"), icon: SquarePlus, role: "admin" },
       { to: "/audit", label: t("nav.audit"), icon: History, role: "operator" },
       { to: "/diagnostics", label: t("nav.diagnostics"), icon: Gauge, role: "admin" },
@@ -214,13 +233,6 @@ export function Layout() {
 
         <GatewayCard hosts={hosts.items} />
 
-        {alerts.total > 0 && (
-          <Link to="/" className="account">
-            <Activity size={14} aria-hidden="true" />
-            <span>{t("nav.openAlerts", { count: alerts.total })}</span>
-          </Link>
-        )}
-
         <div className="account">
           <span title={user?.email}>{user?.name || user?.email}</span>
           <IconButton bare aria-label={t("auth.signOut")} onClick={signOut}>
@@ -240,19 +252,27 @@ export function Layout() {
   );
 }
 
+/** A page's header: its crumbs, title and description, and its actions
+ * after the bell of the alerts (#34), which every page under the Layout has.
+ * onBell is what the bell does instead of its popover, as the Overview
+ * moves the focus to Needs attention. */
 export function PageHead({
   crumbs,
   title,
   titleExtra,
   description,
   actions,
+  onBell,
 }: {
   crumbs?: ReactNode;
   title: ReactNode;
   titleExtra?: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
+  onBell?: () => void;
 }) {
+  // the bell needs the Layout's alerts; without them it shows nothing
+  const bell = useOptionalOpenAlerts() !== null;
   return (
     <header className="page-head">
       <div className="page-head-text">
@@ -263,7 +283,12 @@ export function PageHead({
         </div>
         {description && <p className="muted">{description}</p>}
       </div>
-      {actions && <div className="page-actions">{actions}</div>}
+      {(actions || bell) && (
+        <div className="page-actions">
+          <HeaderBell onBell={onBell} />
+          {actions}
+        </div>
+      )}
     </header>
   );
 }
