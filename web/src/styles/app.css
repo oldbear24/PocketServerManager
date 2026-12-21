@@ -4145,6 +4145,21 @@ a.list-link:hover {
   font-size: 13px;
 }
 
+/* the notification channels: cards as the DNS providers' */
+.channel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+}
+
+.channel-card .button-row {
+  margin-top: 0;
+}
+
+.channel-deliveries-toggle {
+  align-self: flex-start;
+}
+
 /* the drawers of a rule and of a channel: their fields and their groups of
    choices */
 .rule-form,
@@ -4169,4 +4184,9 @@ a.list-link:hover {
   margin-bottom: 8px;
   font-size: 13px;
   color: var(--text-2);
+}
+
+.private-choice {
+  display: grid;
+  gap: 4px;
 }
