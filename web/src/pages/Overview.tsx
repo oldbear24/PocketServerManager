@@ -1,4 +1,4 @@
-import { AlertTriangle, Bell, Info, Lock, LockOpen, Plus, Server } from "lucide-react";
+import { AlertTriangle, Info, Lock, LockOpen, Plus, Server } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -14,16 +14,7 @@ import { Link, useNavigate } from "react-router-dom";
 
 import { PageHead } from "../components/Layout";
 import { CommandStatusPill, HostStatusPill } from "../components/status";
-import {
-  Banner,
-  Button,
-  Card,
-  EmptyState,
-  IconButton,
-  Kpi,
-  Table,
-  type Tone,
-} from "../components/ui";
+import { Banner, Button, Card, EmptyState, Kpi, Table, type Tone } from "../components/ui";
 import { errorMessage } from "../lib/api";
 import { hasRole, useAuth } from "../lib/auth";
 import { useOpenAlerts } from "../lib/alerts";
@@ -857,22 +848,10 @@ export function OverviewPage() {
   }, [loaded]);
   const state = !filled ? "loading" : failed ? "error" : "filled";
 
-  // the bell counts only what has loaded: never "none new" while the alerts
-  // load, or once their read failed
-  const openAlerts =
-    alerts.loading || alerts.error
-      ? 0
-      : alerts.items.filter((alert) => alert.status === "open").length;
-  const bellLabel = alerts.error
-    ? t("overview.bellFailed")
-    : alerts.loading
-      ? t("overview.bellLoading")
-      : openAlerts > 0
-        ? t("overview.bell", { count: openAlerts })
-        : t("overview.bellNone");
-  // the bell brings the focus to the first alert, by its link; to the card's
-  // heading when that alert has no link (audit_integrity for a viewer, which
-  // as critical comes first), or there is none, so that nothing is skipped
+  // the header's bell (#34) brings the focus to the first alert, by its
+  // link; to the card's heading when that alert has no link
+  // (audit_integrity for a viewer, which as critical comes first), or there
+  // is none, so that nothing is skipped
   const focusAttention = () => {
     const card = document.getElementById("attention");
     card?.scrollIntoView?.({ block: "start" });
@@ -890,16 +869,9 @@ export function OverviewPage() {
       <PageHead
         crumbs={`${formatToday(now)} · ${formatHour(new Date(now))}`}
         title={t("overview.title")}
+        onBell={focusAttention}
         actions={
           <>
-            <IconButton className="bell" aria-label={bellLabel} onClick={focusAttention}>
-              <Bell size={18} aria-hidden="true" />
-              {openAlerts > 0 && (
-                <span className="bell-badge" aria-hidden="true">
-                  {openAlerts > 99 ? "99+" : openAlerts}
-                </span>
-              )}
-            </IconButton>
             {canOperate && (
               <Link to="/sites/new" className="button">
                 {t("site.new")}
