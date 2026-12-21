@@ -658,3 +658,77 @@ func TestAPassWithoutMetricsDoesNothing(t *testing.T) {
 		t.Errorf("%d alerts, %v", count, err)
 	}
 }
+
+func TestExpiringCertificatesTakeTheirRulesDays(t *testing.T) {
+	p, app, _ := newTestPanel(t)
+	app.Cron().Stop()
+	p.ManualEdges.Store(true)
+
+	edge := saveRecord(t, app, schema.Hosts, map[string]any{"name": "edge", "status": schema.HostOnline, "roles": []string{schema.HostRoleDocker, schema.HostRoleEdge}})
+	notAfter := time.Now().Add(20 * 24 * time.Hour)
+	leaf := issue(t, "app.example.com", nil, false, notAfter)
+	cert := saveRecord(t, app, schema.Certificates, map[string]any{
+		"names": []string{"app.example.com"}, "issuer": schema.IssuerManual, "status": schema.CertActive,
+		"chain_pem": leaf.pem, "key_pem": "sealed", "fingerprint": "f-1", "not_after": notAfter,
+	})
+	saveRecord(t, app, schema.Domains, map[string]any{
+		"hostname": "app.example.com", "host": edge.Id, "target_kind": schema.TargetContainer, "container": "app", "port": 80, "tls": schema.TLSAuto,
+	})
+	expiring := func() *core.Record {
+		t.Helper()
+		return evalAlert(t, app, alertrules.CertificateExpiring, cert.Id)
+	}
+
+	// 20 days left are no worry under the default 14
+	p.MarkExpiredCertificates()
+	if alert := expiring(); alert != nil {
+		t.Fatalf("with the default days: %v", alert)
+	}
+
+	evalSetRule(t, app, alertrules.CertificateExpiring, map[string]any{"params": map[string]any{"days": 30, "critical_days": 7}})
+	p.MarkExpiredCertificates()
+	alert := expiring()
+	if alert == nil || alert.GetString("severity") != schema.SeverityWarning {
+		t.Fatalf("with 30 days: %v", alert)
+	}
+	if data := evalData(t, alert); data["days_left"] != float64(19) {
+		t.Errorf("data: %v", data)
+	}
+
+	evalSetRule(t, app, alertrules.CertificateExpiring, map[string]any{"params": map[string]any{"days": 30, "critical_days": 21}})
+	p.MarkExpiredCertificates()
+	if again := expiring(); again == nil || again.Id != alert.Id || again.GetString("severity") != schema.SeverityCritical {
+		t.Fatalf("with 21 critical days: %v", again)
+	}
+
+	// critical days of 0 never make it critical, even once it expired,
+	// with no day left
+	evalSetRule(t, app, alertrules.CertificateExpiring, map[string]any{"params": map[string]any{"days": 30, "critical_days": 0}})
+	p.MarkExpiredCertificates()
+	if again := expiring(); again == nil || again.GetString("severity") != schema.SeverityWarning {
+		t.Fatalf("with 0 critical days: %v", again)
+	}
+	cert.Set("not_after", time.Now().Add(-24*time.Hour))
+	if err := app.Save(cert); err != nil {
+		t.Fatal(err)
+	}
+	p.MarkExpiredCertificates()
+	again := expiring()
+	if again == nil || again.GetString("severity") != schema.SeverityWarning {
+		t.Fatalf("expired, with 0 critical days: %v", again)
+	}
+	if data := evalData(t, again); data["days_left"] != float64(0) {
+		t.Errorf("expired: data %v", data)
+	}
+	cert.Set("not_after", notAfter)
+	if err := app.Save(cert); err != nil {
+		t.Fatal(err)
+	}
+
+	// back to 14 days: no longer expiring soon
+	evalSetRule(t, app, alertrules.CertificateExpiring, map[string]any{"params": map[string]any{"days": 14, "critical_days": 7}})
+	p.MarkExpiredCertificates()
+	if again := expiring(); again != nil {
+		t.Errorf("with 14 days again: %v", again)
+	}
+}

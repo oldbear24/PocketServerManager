@@ -24,6 +24,7 @@ import (
 
 	agentv1 "github.com/oldbear24/PocketServerManager/gen/go/pocketcloud/agent/v1"
 	"github.com/oldbear24/PocketServerManager/internal/acme"
+	"github.com/oldbear24/PocketServerManager/internal/alertrules"
 	"github.com/oldbear24/PocketServerManager/internal/audit"
 	"github.com/oldbear24/PocketServerManager/internal/commands"
 	"github.com/oldbear24/PocketServerManager/internal/dns"
@@ -975,8 +976,12 @@ func (p *Panel) acmeFailed(record *core.Record, challenge, message string, rateL
 }
 
 // checkCertificateExpiry raises an alert for each certificate in use that
-// expires within 14 days, as one whose renewals keep failing does, and
-// resolves it once there is a newer one.
+// expires within the days of certificate_expiring's rule, 14 unless an
+// admin changed them, as one whose renewals keep failing does: critical
+// within its critical days. It resolves the alert once there is a newer
+// one, or once the certificate is no longer that close to its expiry, as
+// after a change of the rule. The pages' "expiring" state of a certificate
+// keeps its own 14 days (expiringWithin).
 func (p *Panel) checkCertificateExpiry() {
 	domains, err := p.tlsDomains()
 	if err != nil {
@@ -986,6 +991,14 @@ func (p *Panel) checkCertificateExpiry() {
 	if err != nil {
 		return
 	}
+	// a rule that cannot be read is its defaults, the days of before #34
+	rule, err := alertrules.Load(p.App, alertrules.CertificateExpiring)
+	if err != nil {
+		p.Log.Warn("failed to read the rule of expiring certificates; using its defaults", "error", err)
+	}
+	params := rule.Certificate()
+	warnWithin := time.Duration(params.Days) * 24 * time.Hour
+	criticalWithin := time.Duration(params.CriticalDays) * 24 * time.Hour
 	now := time.Now()
 	for _, cert := range certs {
 		// in use: the one the edge serves a domain with, as buildEdgeConfig
@@ -995,20 +1008,27 @@ func (p *Panel) checkCertificateExpiry() {
 			return chosen != nil && chosen.record.Id == cert.record.Id
 		})
 		left := cert.notAfter.Sub(now)
-		if !inUse || left >= expiringWithin {
+		if !inUse || left >= warnWithin {
 			if err := events.ResolveAlert(p.App, alertCertificateExpiring, cert.record.Id); err != nil {
 				p.Log.Warn("failed to resolve an alert", "error", err)
 			}
 			continue
 		}
 		severity, message := schema.SeverityWarning, fmt.Sprintf("The certificate for %s expires on %s.", strings.Join(cert.names, ", "), cert.notAfter.UTC().Format("2006-01-02"))
-		if left < acmeAlertCritical {
+		// critical days of 0 never make it critical
+		if params.CriticalDays > 0 && left < criticalWithin {
 			severity = schema.SeverityCritical
 		}
 		if left <= 0 {
 			message = fmt.Sprintf("The certificate for %s expired on %s.", strings.Join(cert.names, ", "), cert.notAfter.UTC().Format("2006-01-02"))
 		}
-		if err := events.RaiseAlert(p.App, alertCertificateExpiring, cert.record.Id, "", severity, message); err != nil {
+		// whole days, as the pages count them
+		daysLeft := max(0, int(left/(24*time.Hour)))
+		err := events.Raise(p.App, events.Alert{
+			Rule: alertCertificateExpiring, Target: cert.record.Id, Severity: severity, Message: message,
+			Data: map[string]any{"days_left": daysLeft},
+		})
+		if err != nil {
 			p.Log.Warn("failed to raise an alert", "error", err)
 		}
 	}
