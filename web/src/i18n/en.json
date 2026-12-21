@@ -33,8 +33,6 @@
     "gatewayRunning": "gRPC gateway running",
     "gatewayStopped": "gRPC gateway stopped",
     "agentsConnected": "{{connected}} of {{total}} agents connected",
-    "openAlerts_one": "{{count}} open alert",
-    "openAlerts_other": "{{count}} open alerts",
     "domainsAlert_one": "{{count}} open alert",
     "domainsAlert_other": "{{count}} open alerts",
     "backupsAlert_one": "{{count}} open alert",

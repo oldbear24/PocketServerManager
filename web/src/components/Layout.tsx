@@ -1,6 +1,6 @@
 import {
-  Activity,
   Archive,
+  Bell,
   Boxes,
   Database,
   Gauge,
@@ -194,8 +194,21 @@ export function Layout() {
     },
   ];
 
+  // the alerts of every kind, from the one list the pages share (#34): the
+  // count is the panel's, of all that are not resolved
+  const alertsDot = alertDot(alerts.items, alerts.total);
+  const critical = alerts.items.filter((alert) => alert.severity === "critical").length;
+
   const system: NavItem[] = (
     [
+      {
+        to: "/alerts",
+        label: t("nav.alerts"),
+        icon: Bell,
+        count: alerts.total,
+        dot: alertsDot,
+        dotLabel: alertsDot === "err" ? t("nav.alertsCritical", { count: critical }) : undefined,
+      },
       { to: "/agents", label: t("nav.agents"), icon: SquarePlus, role: "admin" },
       { to: "/audit", label: t("nav.audit"), icon: History, role: "operator" },
       { to: "/diagnostics", label: t("nav.diagnostics"), icon: Gauge, role: "admin" },
@@ -219,13 +232,6 @@ export function Layout() {
         <Section heading={t("nav.system")} items={system} />
 
         <GatewayCard hosts={hosts.items} />
-
-        {alerts.total > 0 && (
-          <Link to="/" className="account">
-            <Activity size={14} aria-hidden="true" />
-            <span>{t("nav.openAlerts", { count: alerts.total })}</span>
-          </Link>
-        )}
 
         <div className="account">
           <span title={user?.email}>{user?.name || user?.email}</span>

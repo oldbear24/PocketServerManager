@@ -208,6 +208,11 @@ code,
   border-radius: 50%;
 }
 
+/* an item with a count and a dot, as Alerts (#34): the dot after the count */
+.nav-count + .nav-dot {
+  margin-left: 0;
+}
+
 .gateway-card {
   margin-top: auto;
   padding: 12px;
